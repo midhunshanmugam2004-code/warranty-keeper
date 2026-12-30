@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}{{ item.name }} &middot; Warranty Keeper{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <span class="page-kicker">Warranty Details</span>
+    <h1>{{ item.name }}</h1>
+    <div class="actions-row" style="margin-top: 0.35rem;">
+      <span class="badge badge-{{ item.status }}">
+        <span class="badge-dot" aria-hidden="true"></span>
+        {{ item.status_label }}
+      </span>
+    </div>
+  </div>
+  <div class="actions-row">
+    <a href="/" class="btn">Back to list</a>
+    <a href="/items/{{ item.id }}/bill" class="btn btn-primary" target="_blank" rel="noopener">Open bill</a>
+    <form method="post" action="/items/{{ item.id }}/delete" class="inline-form" data-confirm="Delete this item and its uploaded bill?">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-danger-soft">Delete</button>
+    </form>
+  </div>
+</div>
+
+{% if info %}
+  <div class="alert alert-info">{{ info }}</div>
+{% endif %}
+{% if error %}
+  <div class="alert alert-error">{{ error }}</div>
+{% endif %}
+
+<div class="card">
+  <div class="detail-grid">
+    <div class="detail-tile">
+      <div class="detail-label">Purchase date</div>
+      <div class="detail-value date-mono">{{ item.purchase_date }}</div>
+    </div>
+    <div class="detail-tile">
+      <div class="detail-label">Warranty length</div>
+      <div class="detail-value">{{ item.warranty_months }} months</div>
+    </div>
+    <div class="detail-tile">
+      <div class="detail-label">Expiry date</div>
+      <div class="detail-value date-mono">{{ item.expiry_date }}</div>
+    </div>
+    <div class="detail-tile">
+      <div class="detail-label">Reminder emails</div>
+      <div class="detail-value">
+        30d: {% if item.reminder_30_status == 'sent' %}Sent{% elif item.reminder_30_status == 'skipped' %}Skipped{% else %}Pending{% endif %}
+        &middot;
+        7d: {% if item.reminder_7_status == 'sent' %}Sent{% else %}Pending{% endif %}
+      </div>
+    </div>
+    <div class="detail-tile">
+      <div class="detail-label">Uploaded file</div>
+      <div class="detail-value">{{ item.original_filename }} ({{ item.file_size_kb }} KB)</div>
+    </div>
+  </div>
+
+  <h2>Bill preview</h2>
+  <div class="bill-preview">
+    {% if is_image %}
+      <img src="/items/{{ item.id }}/bill" alt="Bill for {{ item.name }}">
+    {% elif is_pdf %}
+      <iframe src="/items/{{ item.id }}/bill" title="Bill PDF for {{ item.name }}"></iframe>
+    {% else %}
+      <div class="empty-state">
+        <a href="/items/{{ item.id }}/bill" class="btn btn-primary">Download bill</a>
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

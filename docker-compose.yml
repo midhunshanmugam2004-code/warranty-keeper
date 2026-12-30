@@ -1,0 +1,87 @@
+services:
+  mongodb:
+    image: mongo:8.0
+    container_name: wk_mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+      MONGO_INITDB_DATABASE: ${MONGO_DB_NAME}
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - internal
+    # Intentionally NO "ports:" section so MongoDB is NEVER exposed
+    # outside the Docker internal network.
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.adminCommand(\"ping\").ok' | grep -q 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: warranty-keeper:local
+    container_name: wk_web
+    restart: unless-stopped
+    env_file:
+      - .env
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    ports:
+      # Bound to 127.0.0.1 by default; set APP_BIND_HOST=0.0.0.0 (or use scripts/setup-local.sh --lan) for home Wi-Fi mobile access
+      - "${APP_BIND_HOST:-127.0.0.1}:8000:8000"
+    volumes:
+      - bills_data:/data/uploads
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  worker:
+    image: warranty-keeper:local
+    pull_policy: never
+    container_name: wk_worker
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker"]
+    env_file:
+      - .env
+    healthcheck:
+      disable: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      web:
+        condition: service_started
+    networks:
+      - internal
+
+volumes:
+  mongo_data:
+  bills_data:
+
+networks:
+  internal:
+    driver: bridge

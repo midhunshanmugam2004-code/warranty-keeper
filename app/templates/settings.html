@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}Device Settings &middot; Warranty Keeper{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <span class="page-kicker">Device Settings</span>
+    <h1>Email &amp; Reminder Setup</h1>
+    <p class="subtitle" style="margin: 0;">Configure SMTP on this device once. Expiry reminders are sent to each user's login email (yours: <strong>{{ user_profile.email }}</strong>).</p>
+  </div>
+  <div class="actions-row">
+    {% if cfg.smtp_configured %}
+      <span class="badge badge-active">
+        <span class="badge-dot" aria-hidden="true"></span>
+        Email ready ({{ "App settings" if cfg.smtp_source == "app" else ".env fallback" }})
+      </span>
+    {% else %}
+      <span class="badge badge-expiring">
+        <span class="badge-dot" aria-hidden="true"></span>
+        Not configured
+      </span>
+    {% endif %}
+    <a href="/" class="btn">Back to My Items</a>
+  </div>
+</div>
+
+{% if info %}
+  <div class="alert alert-info">{{ info }}</div>
+{% endif %}
+{% if error %}
+  <div class="alert alert-error">{{ error }}</div>
+{% endif %}
+
+<div class="profile-grid">
+  <section class="card profile-span-2">
+    <h2>SMTP &amp; reminder schedule</h2>
+    <p class="subtitle">For Gmail: enable 2-Step Verification, create a 16-character App Password, and paste it below. Passwords are encrypted locally before saving.</p>
+
+    <form method="post" action="/settings">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+      <div class="form-grid-3">
+        <div class="form-group">
+          <label for="smtp_host">SMTP host</label>
+          <input id="smtp_host" name="smtp_host" type="text" value="{{ cfg.smtp_host }}" placeholder="smtp.gmail.com" required>
+        </div>
+        <div class="form-group">
+          <label for="smtp_port">SMTP port</label>
+          <input id="smtp_port" name="smtp_port" type="number" min="1" max="65535" value="{{ cfg.smtp_port }}" required>
+        </div>
+        <div class="form-group">
+          <label for="smtp_from_name">Sender name</label>
+          <input id="smtp_from_name" name="smtp_from_name" type="text" value="{{ cfg.smtp_from_name }}" placeholder="Warranty Keeper">
+        </div>
+      </div>
+
+      <div class="form-grid-3" style="margin-top: 0.75rem;">
+        <div class="form-group">
+          <label for="smtp_user">Sender email (SMTP user)</label>
+          <input id="smtp_user" name="smtp_user" type="email" value="{{ cfg.smtp_user if cfg.smtp_source == 'app' else '' }}" placeholder="{{ cfg.smtp_user or 'you@gmail.com' }}" autocomplete="username">
+          {% if cfg.smtp_source == 'env' %}
+            <span class="hint">Currently inheriting <strong>{{ cfg.smtp_user }}</strong> from <code>.env</code>.</span>
+          {% endif %}
+        </div>
+        <div class="form-group">
+          <label for="smtp_app_password">App password</label>
+          <input id="smtp_app_password" name="smtp_app_password" type="password" placeholder="{% if cfg.has_saved_password %}Saved (leave blank to keep){% else %}16-character app password{% endif %}" autocomplete="new-password">
+          <span class="hint">Encrypted at rest and never displayed back.</span>
+        </div>
+        <div class="form-group">
+          <label for="reminder_days_list">Remind before expiry (days)</label>
+          <input id="reminder_days_list" name="reminder_days_list" type="text" value="{{ cfg.reminder_days_str }}" placeholder="30, 7" required>
+          <span class="hint">Comma-separated days before expiry (default: <code>30, 7</code>).</span>
+        </div>
+      </div>
+
+      <div class="form-grid-3" style="margin-top: 0.75rem;">
+        <div class="form-group">
+          <label for="reminder_run_hour">Daily check hour (0–23)</label>
+          <input id="reminder_run_hour" name="reminder_run_hour" type="number" min="0" max="23" value="{{ cfg.reminder_run_hour }}" required>
+        </div>
+        <div class="form-group">
+          <label for="reminder_run_minute">Daily check minute (0–59)</label>
+          <input id="reminder_run_minute" name="reminder_run_minute" type="number" min="0" max="59" value="{{ cfg.reminder_run_minute }}" required>
+        </div>
+        <div class="form-group">
+          <label for="tz">Timezone</label>
+          <input id="tz" name="tz" type="text" value="{{ cfg.tz }}" placeholder="Asia/Kolkata" required>
+        </div>
+      </div>
+
+      <div class="actions-row" style="margin-top: 1.1rem; gap: 0.6rem; flex-wrap: wrap;">
+        <button type="submit" class="btn btn-primary">Save settings</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Test email delivery</h2>
+    <p class="subtitle">Send a quick test message to your login email (<strong>{{ user_profile.email }}</strong>) to confirm reminders will arrive.</p>
+    <form method="post" action="/settings/test-email">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-primary">Send test email</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Reset SMTP overrides</h2>
+    <p class="subtitle">Clear the SMTP settings saved inside the app and fall back to the server's <code>.env</code> defaults.</p>
+    <form method="post" action="/settings/reset-smtp" data-confirm="Clear saved in-app SMTP settings and revert to .env defaults?">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn">Revert to .env defaults</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}My Profile &middot; Warranty Keeper{% endblock %}
+{% block content %}
+{% set display_name = user_profile.name or user_profile.email %}
+<div class="page-header">
+  <div class="profile-hero">
+    <span class="profile-avatar-lg" aria-hidden="true">{{ display_name[:1]|upper }}</span>
+    <div>
+      <span class="page-kicker">Account Profile</span>
+      <h1 style="margin-bottom: 0.2rem;">{{ display_name }}</h1>
+      <div class="actions-row" style="gap: 0.5rem;">
+        <span class="subtitle" style="margin: 0;">{{ user_profile.email }}</span>
+        {% if user_profile.phone %}
+          <span class="badge badge-muted">{{ user_profile.phone }}</span>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  <div class="actions-row">
+    <span class="count-pill">{{ item_count }} saved warrant{% if item_count == 1 %}y{% else %}ies{% endif %}</span>
+    <a href="/settings" class="btn">Email Settings</a>
+    <a href="/" class="btn">Back to My Items</a>
+  </div>
+</div>
+
+{% if info %}
+  <div class="alert alert-info">{{ info }}</div>
+{% endif %}
+{% if error %}
+  <div class="alert alert-error">{{ error }}</div>
+{% endif %}
+
+<div class="profile-grid">
+  <!-- Personal Details & Mobile Number -->
+  <section class="card">
+    <h2>Personal details &amp; mobile login</h2>
+    <p class="subtitle">Update your display name or add a mobile number so you can sign in with either your email or mobile number.</p>
+
+    <form method="post" action="/profile/info">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+      <div class="form-group">
+        <label for="name">Full name</label>
+        <input id="name" name="name" type="text" maxlength="80" value="{{ user_profile.name or '' }}" required autocomplete="name">
+      </div>
+
+      <div class="form-group">
+        <label for="phone">Mobile number <span class="optional">(optional)</span></label>
+        <input id="phone" name="phone" type="tel" value="{{ user_profile.phone or '' }}" placeholder="+91 9876543210" autocomplete="tel">
+        <span class="hint">7 to 15 digits. Clear this field and save to remove your mobile number.</span>
+      </div>
+
+      <button type="submit" class="btn btn-primary">Save changes</button>
+    </form>
+  </section>
+
+  <!-- Change Login & Reminder Email -->
+  <section class="card">
+    <h2>Login &amp; reminder email</h2>
+    <p class="subtitle">Current email: <strong>{{ user_profile.email }}</strong>. 30-day &amp; 7-day expiry reminders are sent here.</p>
+
+    {% if email_error %}
+      <div class="alert alert-error">{{ email_error }}</div>
+    {% endif %}
+
+    <form method="post" action="/profile/email">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+      <div class="form-group">
+        <label for="new_email">New email address</label>
+        <input id="new_email" name="new_email" type="email" placeholder="new-address@example.com" required autocomplete="email">
+      </div>
+
+      <div class="form-group">
+        <label for="email_current_password">Current password</label>
+        <input id="email_current_password" name="current_password" type="password" placeholder="Confirm your password" required autocomplete="current-password">
+      </div>
+
+      <button type="submit" class="btn btn-primary">Update email</button>
+    </form>
+  </section>
+
+  <!-- Change Password -->
+  <section class="card profile-span-2">
+    <h2>Change password</h2>
+    <p class="subtitle">Choose a strong password (at least 8 characters). Stored securely with Argon2 hashing.</p>
+
+    {% if password_error %}
+      <div class="alert alert-error">{{ password_error }}</div>
+    {% endif %}
+
+    <form method="post" action="/profile/password">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="form-grid-3">
+        <div class="form-group">
+          <label for="pw_current">Current password</label>
+          <input id="pw_current" name="current_password" type="password" required autocomplete="current-password">
+        </div>
+        <div class="form-group">
+          <label for="pw_new">New password</label>
+          <input id="pw_new" name="new_password" type="password" minlength="8" required autocomplete="new-password">
+        </div>
+        <div class="form-group">
+          <label for="pw_confirm">Confirm new password</label>
+          <input id="pw_confirm" name="confirm_password" type="password" minlength="8" required autocomplete="new-password">
+        </div>
+      </div>
+      <div style="margin-top: 1rem;">
+        <button type="submit" class="btn btn-primary">Update password</button>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

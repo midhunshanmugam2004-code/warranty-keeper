@@ -1,0 +1,6 @@
+apiVersion: v2
+name: warranty-keeper
+description: Local-first Warranty Keeper app (FastAPI web, reminder worker, MongoDB Community)
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

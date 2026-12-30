@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}Add Warranty &middot; Warranty Keeper{% endblock %}
+{% block content %}
+<div class="card form-card">
+  <div class="form-header-row">
+    <span class="form-header-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+        <path d="M14 2v6h6M12 18v-6M9 15h6"/>
+      </svg>
+    </span>
+    <div>
+      <h1 style="margin-bottom: 0.15rem;">Add a warranty</h1>
+      <p class="subtitle" style="margin: 0;">Attach your bill — dates are read automatically and strictly validated.</p>
+    </div>
+  </div>
+
+  {% if error %}
+    <div class="alert alert-error">
+      <div>{{ error }}</div>
+      {% if mismatches %}
+        <ul class="mismatch-list">
+          {% for m in mismatches %}
+            <li>{{ m }}</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  <form method="post" action="/items/new" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <div class="form-section">
+      <div class="form-section-title">
+        <span class="step-badge">1</span>
+        <span>Item &amp; bill file</span>
+      </div>
+
+      <div class="form-group">
+        <label for="name">Item name</label>
+        <input id="name" name="name" type="text" maxlength="120" value="{{ name or '' }}" placeholder="e.g. Dell Monitor 27-inch" required>
+      </div>
+
+      <div class="form-group">
+        <label for="bill">Bill / Receipt file</label>
+        <div class="dropzone" id="bill-dropzone">
+          <span class="dropzone-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+          </span>
+          <span class="dropzone-title" id="bill-filename">Click to choose a bill file or drag it here</span>
+          <span class="dropzone-sub">JPG, PNG, or PDF &middot; Max {{ max_upload_mb }} MB &middot; Stored locally with a random filename</span>
+          <input id="bill" name="bill" type="file" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" required>
+        </div>
+      </div>
+    </div>
+
+    <div class="form-section">
+      <div class="form-section-title">
+        <span class="step-badge">2</span>
+        <span>Dates <span class="optional">(optional — leave blank to read from the bill)</span></span>
+      </div>
+
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label for="purchase_date">Purchase date <span class="optional">(optional)</span></label>
+          <input id="purchase_date" name="purchase_date" type="date" value="{{ purchase_date or '' }}">
+        </div>
+
+        <div class="form-group">
+          <label for="expiry_date">Warranty expiry date <span class="optional">(optional)</span></label>
+          <input id="expiry_date" name="expiry_date" type="date" value="{{ expiry_date or '' }}">
+        </div>
+      </div>
+
+      <div class="form-group" style="margin-top: 0.9rem;">
+        <label for="warranty_months">Warranty length in months <span class="optional">(optional)</span></label>
+        <input id="warranty_months" name="warranty_months" type="number" min="1" max="240" value="{{ warranty_months or '' }}" placeholder="e.g. 12">
+        <span class="hint">If you enter dates manually, they must exactly match the uploaded bill.</span>
+      </div>
+    </div>
+
+    <div class="actions-row" style="justify-content: flex-end;">
+      <a href="/" class="btn">Cancel</a>
+      <button type="submit" class="btn btn-primary">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
+          <polyline points="17 21 17 13 7 13 7 21"/>
+          <polyline points="7 3 7 8 15 8"/>
+        </svg>
+        <span>Save Warranty</span>
+      </button>
+    </div>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,62 @@
+name: CI/CD (Self-Hosted Laptop)
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: warranty-keeper-deploy
+  cancel-in-progress: false
+
+jobs:
+  test-build-deploy:
+    runs-on: self-hosted
+    env:
+      # Store your production .env outside the repo checkout on the laptop
+      # so secrets are never committed and persist across runner cleanups.
+      ENV_SOURCE: ${{ secrets.ENV_FILE_PATH || '/home/midhun/.config/warranty-keeper/.env' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run pytest suite in isolated venv
+        run: |
+          python3 -m venv .venv-ci
+          .venv-ci/bin/pip install --upgrade pip
+          .venv-ci/bin/pip install -r requirements-dev.txt
+          .venv-ci/bin/pytest -v
+          rm -rf .venv-ci
+
+      - name: Load local .env file
+        run: |
+          if [ -f "$ENV_SOURCE" ]; then
+            cp "$ENV_SOURCE" .env
+          elif [ -f "/home/midhun/warranty-keeper/.env" ]; then
+            cp "/home/midhun/warranty-keeper/.env" .env
+          else
+            echo "ERROR: .env not found at $ENV_SOURCE" >&2
+            exit 1
+          fi
+
+      - name: Build Docker image
+        run: docker compose build
+
+      - name: Restart services with Docker Compose
+        run: docker compose up -d --remove-orphans
+
+      - name: Verify /health endpoint
+        run: |
+          for i in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:8000/health | grep -q '"status":"ok"'; then
+              echo "Health check passed!"
+              curl -fsS http://127.0.0.1:8000/health
+              echo ""
+              exit 0
+            fi
+            echo "Waiting for /health (attempt $i/15)..."
+            sleep 2
+          done
+          echo "Health check FAILED. Recent logs:" >&2
+          docker compose logs --tail=50 web mongodb worker >&2
+          exit 1

@@ -1,0 +1,17 @@
+Warranty Keeper has been deployed to namespace "{{ .Release.Namespace }}"!
+
+1. Check pod status:
+   kubectl get pods -n {{ .Release.Namespace }}
+
+2. Open Warranty Keeper locally (port-forward web service):
+   kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "warranty-keeper.fullname" . }}-web 8080:{{ .Values.web.service.port }}
+   Then visit http://127.0.0.1:8080 and check http://127.0.0.1:8080/health
+
+   (Port 8080 avoids colliding with Docker Compose if it is still running on 8000.)
+
+3. View reminder worker logs:
+   kubectl logs -n {{ .Release.Namespace }} -l app.kubernetes.io/component=worker -f
+
+4. MongoDB is internal-only (ClusterIP + NetworkPolicy). Inspect it with:
+   kubectl exec -it -n {{ .Release.Namespace }} {{ include "warranty-keeper.mongodbHost" . }}-0 -- \
+     sh -c 'mongosh --username "$MONGO_INITDB_ROOT_USERNAME" --password "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin "$MONGO_INITDB_DATABASE"'

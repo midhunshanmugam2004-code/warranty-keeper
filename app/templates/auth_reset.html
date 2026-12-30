@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Reset password &middot; Warranty Keeper{% endblock %}
+{% block content %}
+<div class="card auth-card" style="padding: 2rem;">
+  <div class="form-header-row" style="margin-bottom: 1.15rem;">
+    <span class="form-header-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+      </svg>
+    </span>
+    <div>
+      <h1 style="font-size: 1.45rem; margin-bottom: 0.15rem;">Reset password</h1>
+      <p class="subtitle" style="margin: 0;">Enter the 6-digit code and choose a new password.</p>
+    </div>
+  </div>
+
+  {% if info %}
+    <div class="alert alert-info">{{ info }}</div>
+  {% endif %}
+  {% if error %}
+    <div class="alert alert-error">{{ error }}</div>
+  {% endif %}
+
+  <form method="post" action="/reset-password">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <div class="form-group">
+      <label for="identifier">Email or mobile number</label>
+      <input id="identifier" name="identifier" type="text" value="{{ identifier or '' }}" required autocomplete="username">
+    </div>
+
+    <div class="form-group">
+      <label for="code">6-digit reset code</label>
+      <input id="code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" class="otp-input" placeholder="000000" required autocomplete="one-time-code">
+    </div>
+
+    <div class="form-group">
+      <label for="new_password">New password</label>
+      <input id="new_password" name="new_password" type="password" minlength="8" placeholder="At least 8 characters" required autocomplete="new-password">
+    </div>
+
+    <div class="form-group">
+      <label for="confirm_password">Confirm new password</label>
+      <input id="confirm_password" name="confirm_password" type="password" minlength="8" placeholder="Re-enter new password" required autocomplete="new-password">
+    </div>
+
+    <button type="submit" class="btn btn-primary btn-block">Update password</button>
+  </form>
+
+  <div class="auth-footer">
+    Need another code? <a href="/forgot-password">Request reset code</a>
+  </div>
+</div>
+{% endblock %}

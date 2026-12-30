@@ -1,0 +1,18 @@
+{{- if .Values.web.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "warranty-keeper.fullname" . }}-bills
+  labels:
+    {{- include "warranty-keeper.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+spec:
+  accessModes:
+    - {{ .Values.web.persistence.accessMode }}
+  {{- if .Values.web.persistence.storageClassName }}
+  storageClassName: {{ .Values.web.persistence.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.web.persistence.size }}
+{{- end }}

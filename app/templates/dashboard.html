@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block title %}My Warranties &middot; Warranty Keeper{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <span class="page-kicker">Dashboard</span>
+    <h1>My Warranties</h1>
+    <p class="subtitle" style="margin: 0;">Tracked by earliest expiry date with automatic reminders {{ reminder_days_str or "30, 7" }} days before expiry.</p>
+  </div>
+  <a href="/items/new" class="btn btn-primary">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 5v14M5 12h14"/>
+    </svg>
+    <span>Add Warranty</span>
+  </a>
+</div>
+
+{% if info %}
+  <div class="alert alert-info">{{ info }}</div>
+{% endif %}
+{% if not smtp_configured %}
+  <div class="alert alert-info">
+    Email reminders aren't configured on this device yet. <a href="/settings">Open Settings</a> to add your Gmail App Password for 30-day &amp; 7-day expiry reminders.
+  </div>
+{% endif %}
+
+<div class="stats">
+  <div class="stat">
+    <span class="stat-icon stat-icon-blue" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        <path d="M9 12l2 2 4-4"/>
+      </svg>
+    </span>
+    <div>
+      <div class="stat-value">{{ total_count }}</div>
+      <div class="stat-label">Total items</div>
+    </div>
+  </div>
+  <div class="stat">
+    <span class="stat-icon stat-icon-amber" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="10"/>
+        <polyline points="12 6 12 12 16 14"/>
+      </svg>
+    </span>
+    <div>
+      <div class="stat-value">{{ expiring_soon }}</div>
+      <div class="stat-label">Expiring in 30 days</div>
+    </div>
+  </div>
+  <div class="stat">
+    <span class="stat-icon stat-icon-red" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+        <line x1="12" y1="9" x2="12" y2="13"/>
+        <line x1="12" y1="17" x2="12.01" y2="17"/>
+      </svg>
+    </span>
+    <div>
+      <div class="stat-value">{{ expired_count }}</div>
+      <div class="stat-label">Expired</div>
+    </div>
+  </div>
+</div>
+
+<div class="card table-card">
+  {% if items %}
+    <div class="table-card-head">
+      <h2>Saved Warranties</h2>
+      <span class="count-pill">{{ total_count }} item{% if total_count != 1 %}s{% endif %}</span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Item</th>
+            <th>Purchased</th>
+            <th>Warranty</th>
+            <th>Expiry</th>
+            <th>Status</th>
+            <th>Reminder</th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in items %}
+            <tr>
+              <td>
+                <div class="item-cell">
+                  <span class="item-avatar" aria-hidden="true">{{ item.name[:1]|upper }}</span>
+                  <div>
+                    <a class="item-link" href="/items/{{ item.id }}">{{ item.name }}</a>
+                    <span class="item-sub">{{ item.original_filename }}</span>
+                  </div>
+                </div>
+              </td>
+              <td class="date-mono">{{ item.purchase_date }}</td>
+              <td class="date-mono">{{ item.warranty_months }} mo</td>
+              <td class="date-mono"><strong>{{ item.expiry_date }}</strong></td>
+              <td>
+                <span class="badge badge-{{ item.status }}">
+                  <span class="badge-dot" aria-hidden="true"></span>
+                  {{ item.status_label }}
+                </span>
+              </td>
+              <td>
+                <div class="actions-row" style="gap: 0.3rem; flex-wrap: wrap;">
+                  {% if item.reminder_30_status == 'sent' %}
+                    <span class="badge badge-muted">30d Sent</span>
+                  {% elif item.reminder_30_status == 'skipped' %}
+                    <span class="badge badge-muted">30d Skipped</span>
+                  {% else %}
+                    <span class="hint" style="margin: 0;">30d Pending</span>
+                  {% endif %}
+                  {% if item.reminder_7_status == 'sent' %}
+                    <span class="badge badge-muted">7d Sent</span>
+                  {% else %}
+                    <span class="hint" style="margin: 0;">7d Pending</span>
+                  {% endif %}
+                </div>
+              </td>
+              <td class="text-right">
+                <div class="row-actions">
+                  <a class="btn btn-sm" href="/items/{{ item.id }}">View</a>
+                  <form method="post" action="/items/{{ item.id }}/delete" class="inline-form" data-confirm="Delete this item and its uploaded bill?">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit" class="btn btn-danger-soft btn-sm">Delete</button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty-state">
+      <span class="empty-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <path d="M14 2v6h6M12 18v-6M9 15h6"/>
+        </svg>
+      </span>
+      <h3>No warranties saved yet</h3>
+      <p>Upload your first JPG, PNG, or PDF bill and we'll read the expiry date automatically.</p>
+      <a href="/items/new" class="btn btn-primary">Upload your first bill</a>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

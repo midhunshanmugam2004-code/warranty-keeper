@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Error {{ status_code }} &middot; Warranty Keeper{% endblock %}
+{% block content %}
+<div class="card auth-card" style="text-align: center;">
+  <h1>Error {{ status_code }}</h1>
+  <p class="subtitle">{{ message }}</p>
+  <a href="/" class="btn btn-primary">Go home</a>
+</div>
+{% endblock %}
