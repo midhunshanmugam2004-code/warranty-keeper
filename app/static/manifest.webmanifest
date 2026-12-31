@@ -1,7 +1,7 @@
 {
   "name": "Warranty Keeper",
   "short_name": "Warranty",
-  "description": "Store warranty bills locally on your device and get 30-day & 7-day email expiry reminders.",
+  "description": "Local-first warranty vault for Windows and Linux with 30-day & 7-day reminders.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

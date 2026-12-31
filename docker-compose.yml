@@ -37,8 +37,8 @@ services:
     tmpfs:
       - /tmp
     ports:
-      # Bound to 127.0.0.1 by default; set APP_BIND_HOST=0.0.0.0 (or use scripts/setup-local.sh --lan) for home Wi-Fi mobile access
-      - "${APP_BIND_HOST:-127.0.0.1}:8000:8000"
+      # Strictly localhost-only so only this computer can reach Warranty Keeper
+      - "127.0.0.1:8000:8000"
     volumes:
       - bills_data:/data/uploads
     depends_on:

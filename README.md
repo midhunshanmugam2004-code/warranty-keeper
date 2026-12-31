@@ -1,68 +1,54 @@
-# Warranty Keeper
+# Warranty Keeper (Windows & Linux)
 
-A local-first web & installable PWA application that stores your product warranties and bills (JPG, PNG, PDF) on **this computer**, works **offline** for everything except sending email, and sends **30-day & 7-day expiry reminders** via **desktop notifications (Linux & Windows)** and **SMTP email**.
+A simple, secure, local-first warranty vault for **Windows and Linux** powered by **Docker**. Store your bills offline on this computer, get **30-day & 7-day reminders** via **desktop notifications and email**, and export a **shareable PDF** for email or WhatsApp.
 
-Runs purely with **Docker Compose** (no cloud, no CI/CD, no Kubernetes).
+## Security Built In
+- **Local-only:** bound strictly to `127.0.0.1:8000`; MongoDB has no exposed host port.
+- **Passwords & recovery codes:** hashed with **Argon2**. No OTPs or SMS.
+- **SMTP app password:** stored exclusively via the OS **`keyring`** (Linux SecretService / Windows Credential Manager) — never in the database, code, or logs.
+- **Strict isolation:** each user sees, edits, shares, and deletes only their own items and bills.
+- **Web hardening:** CSRF on every `POST`, HTTP-only `SameSite=Lax` cookies, session rotation on sign-out/password reset, rate-limiting & lockout, SSRF protection on SMTP host, magic-byte upload checks (5 MB cap), strict CSP (`script-src 'self'`), non-root container (`read_only`, `cap_drop: ALL`, `no-new-privileges`).
+- **Private `.env`:** `chmod 600` on Linux, restricted `icacls` on Windows, excluded from Git and Docker build context (`.dockerignore`).
 
-## Key Features
+## Quick Install & Run
 
-- **Local Accounts (No OTP / SMS):**
-  - Sign up and sign in with **an email address OR a mobile number**, plus a password (hashed with **Argon2**).
-  - Receive a **one-time recovery code** at sign-up (`XXXX-XXXX-XXXX-XXXX`, Argon2-hashed) for resetting a forgotten password. Using it issues a new recovery code and signs out old sessions.
-  - Each user sees **only their own** items and bills.
-  - **"Keep me signed in"** (30-day persistent cookie + tray reminder support) and **"Sign out"**.
-- **30-Day & 7-Day Reminders (Email + Desktop, Tracked Separately):**
-  - Sends **both** desktop notifications (Linux `notify-send` / Windows PowerShell toast) and email reminders at **30 days** and **7 days** before expiry.
-  - Tracks `email` and `desktop` separately per item and per window so each is sent **once**.
-  - Turn each channel on/off and set the reminder email address inside **Settings** (mobile-only signups must add a reminder email there to receive emails).
-  - Default SMTP is Gmail (`smtp.gmail.com:587` STARTTLS) with an App Password stored exclusively via **`keyring`** (never in the database, source code, or logs).
-  - Includes **Send test email** and **Test desktop alert** buttons.
-  - **Offline retry:** if there is no internet, waiting emails stay queued and retry automatically every 15 minutes until sent.
-  - **System tray app** (`python -m app.tray`) delivers desktop notifications while minimized in the tray for users who chose **Keep me signed in**.
-- **Share Warranty PDF:**
-  - Click **Share** on any item to download a single PDF with item details, days left, and the attached bill — ready to send via email or WhatsApp.
-  - **Notes are left out by default** unless you tick **Include notes**.
-
-## Quick Local Setup (Docker)
-
-### Linux / macOS
+### Linux
 ```bash
-./install.sh         # localhost only (http://127.0.0.1:8000) + Linux app launcher
-./install.sh --lan   # also allow phones/tablets on your home Wi-Fi (PWA install)
+./install.sh
 ```
+*(Checks Docker, creates a secure `chmod 600 .env` if missing, builds & starts containers, adds an app-menu shortcut, and opens http://127.0.0.1:8000.)*
 
 ### Windows
-Double-click **`install.bat`** *(or run `install.bat --lan` for home Wi-Fi mobile access)*.
+Double-click **`install.bat`**.
+*(Checks Docker Desktop, creates a restricted `.env` if missing, builds & starts containers, and opens http://127.0.0.1:8000.)*
 
-### Manual Docker Compose
+### Manual Docker Commands
 ```bash
-docker compose up --build -d
-docker compose ps
-curl http://127.0.0.1:8000/health
+docker compose up --build -d    # start
+docker compose logs -f          # logs
+docker compose restart          # restart
+docker compose down             # stop (keeps data safe)
+bash scripts/backup.sh          # Linux backup (mongo + bills, chmod 600)
 ```
-Open **http://127.0.0.1:8000**.
 
-## System Tray Companion (Desktop Notifications)
-Docker containers cannot draw native OS popups/tray icons directly, so run the lightweight tray companion on your Linux or Windows desktop for native desktop notifications:
+## Using the App
+1. **Sign up** with an **email or mobile number** + password (no OTP/SMS).
+2. **Save your one-time recovery code** shown once after signup.
+3. Tick **Keep me signed in** to receive background reminders while in the tray.
+4. Open **Settings** to toggle **Email** / **Desktop** reminders, add your **reminder email** (required for mobile-only accounts), save your **Gmail App Password** (in OS `keyring`), and test delivery.
+5. Offline emails stay queued and retry automatically every 15 minutes until internet returns.
+6. Click **Share** on any item to download a PDF with details, days left, and the bill *(tick **Include notes** only if you want notes included)*.
+
+## Desktop Tray Companion (Native Alerts)
+Run on your **Linux or Windows** desktop (outside Docker) for native OS notifications:
 ```bash
 pip install pystray Pillow keyring pymongo pydantic-settings
 python -m app.tray
 ```
-On Linux, install `libnotify-bin` so `notify-send` is available.
+*(Linux: install `libnotify-bin` for `notify-send`.)*
 
-## Backups
+## Tests (No Real Emails Sent)
 ```bash
-bash scripts/backup.sh
+docker run --rm --user 0 -v "$PWD:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 \
+  warranty-keeper:local sh -c "pip install -q pytest httpx mongomock && pytest -v -o cache_dir=/tmp/.pytest_cache"
 ```
-Writes `mongo_*.archive.gz` and `bills_*.tar.gz` (`chmod 600`) to `./backups/` (`chmod 700`) and prunes backups older than 14 days.
-
-## Running Tests (No Real Emails Sent)
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements-dev.txt
-.venv/bin/pytest -v
-```
-
-## Notes
-- **`.env`:** Never commit `.env`. `install.sh` / `install.bat` create a random `.env` only when one does not already exist.
-- **Mobile PWA:** Open `http://<laptop-ip>:8000` (with `--lan`) on Android/iOS and tap **Install app** / **Add to Home Screen**.
