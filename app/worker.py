@@ -219,7 +219,7 @@ def run_reminder_job(
     sender=send_warranty_reminder_email,
     enable_email: bool = True,
 ) -> dict:
-    """Send 30-day & 7-day email reminders to each user's login email."""
+    """Send configured pre-expiry email reminders to each user's login email."""
     target_db = db if db is not None else get_db()
     ref_today = today if today is not None else date.today()
     now_utc = datetime.now(timezone.utc)

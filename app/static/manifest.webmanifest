@@ -1,7 +1,7 @@
 {
   "name": "Warranty Keeper",
   "short_name": "Warranty",
-  "description": "Local-first warranty vault for Windows and Linux with 30-day & 7-day reminders.",
+  "description": "Web-based warranty vault with automatic bill date scanning and email reminders before expiry.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
