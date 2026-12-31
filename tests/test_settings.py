@@ -87,3 +87,41 @@ def test_pwa_manifest_service_worker_and_icons(client):
     assert client.get("/static/icon-192.png").status_code == 200
     assert client.get("/static/icon-512.png").status_code == 200
     assert client.get("/static/icon.svg").status_code == 200
+
+
+def test_cryptfile_keyring_fallback_encrypts_secret(tmp_path, monkeypatch):
+    from keyring.errors import NoKeyringError
+
+    from app.config import get_settings
+    from app.secret_store import (
+        delete_smtp_app_password,
+        get_smtp_app_password,
+        set_smtp_app_password,
+    )
+
+    class _NoKeyring:
+        def get_password(self, s, u):
+            raise NoKeyringError("headless")
+
+        def set_password(self, s, u, p):
+            raise NoKeyringError("headless")
+
+        def delete_password(self, s, u):
+            raise NoKeyringError("headless")
+
+    monkeypatch.setattr("app.secret_store.keyring", _NoKeyring())
+    monkeypatch.setenv("KEYRING_DIR", str(tmp_path / "kr"))
+    monkeypatch.setenv("SECRET_KEY", "test-secret-key-for-cryptfile-1234567890")
+    get_settings.cache_clear()
+
+    pw = "my-secret-app-pw-1234"
+    set_smtp_app_password("user42", pw)
+    assert get_smtp_app_password("user42") == pw
+    kr_file = tmp_path / "kr" / "crypted_pass.cfg"
+    assert kr_file.is_file()
+    # Must be encrypted on disk, NEVER plaintext!
+    assert pw not in kr_file.read_text(encoding="utf-8", errors="ignore")
+
+    delete_smtp_app_password("user42")
+    assert get_smtp_app_password("user42") == ""
+    get_settings.cache_clear()

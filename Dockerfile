@@ -19,8 +19,9 @@ COPY app/ ./app/
 
 # Run as a non-root user for safety
 RUN useradd --create-home --uid 1000 appuser \
-    && mkdir -p /data/uploads \
-    && chown -R appuser:appuser /app /data/uploads
+    && mkdir -p /data/uploads /data/keyring \
+    && chown -R appuser:appuser /app /data/uploads /data/keyring \
+    && chmod 700 /data/keyring
 USER appuser
 
 EXPOSE 8000

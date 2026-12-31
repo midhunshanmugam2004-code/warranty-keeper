@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     mongo_db_name: str = "warranty_keeper"
 
     upload_dir: str = "/data/uploads"
+    keyring_dir: str = "/data/keyring"
     max_upload_mb: int = 5
 
     otp_expire_minutes: int = 10
