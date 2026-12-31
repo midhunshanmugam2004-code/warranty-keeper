@@ -57,7 +57,7 @@
   <!-- Change Login & Reminder Email -->
   <section class="card">
     <h2>Login &amp; reminder email</h2>
-    <p class="subtitle">Current email: <strong>{{ user_profile.email }}</strong>. 30-day &amp; 7-day expiry reminders are sent here.</p>
+    <p class="subtitle">Current email: <strong>{{ user_profile.email or "none yet (mobile-only account)" }}</strong>. You can sign in with this email or your mobile number.</p>
 
     {% if email_error %}
       <div class="alert alert-error">{{ email_error }}</div>

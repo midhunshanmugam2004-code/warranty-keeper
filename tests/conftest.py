@@ -10,18 +10,45 @@ from app.db import ensure_indexes
 from app.main import app
 
 
+class _InMemoryKeyring:
+    """In-memory fake keyring backend so tests never touch an OS keyring or database."""
+
+    def __init__(self):
+        self.store: dict[tuple[str, str], str] = {}
+
+    def get_password(self, service: str, username: str) -> str | None:
+        return self.store.get((service, username))
+
+    def set_password(self, service: str, username: str, password: str) -> None:
+        self.store[(service, username)] = password
+
+    def delete_password(self, service: str, username: str) -> None:
+        from keyring.errors import PasswordDeleteError
+
+        key = (service, username)
+        if key not in self.store:
+            raise PasswordDeleteError("not found")
+        del self.store[key]
+
+
 @pytest.fixture
-def fake_db(tmp_path: Path, monkeypatch):
+def fake_keyring(monkeypatch):
+    kr = _InMemoryKeyring()
+    monkeypatch.setattr("app.secret_store.keyring", kr)
+    return kr
+
+
+@pytest.fixture
+def fake_db(tmp_path: Path, monkeypatch, fake_keyring):
     upload_dir = tmp_path / "uploads"
     upload_dir.mkdir()
 
     monkeypatch.setenv("SECRET_KEY", "test-secret-key-for-pytest-only-1234567890")
     monkeypatch.setenv("UPLOAD_DIR", str(upload_dir))
     monkeypatch.setenv("MAX_UPLOAD_MB", "5")
-    monkeypatch.setenv("OTP_EXPIRE_MINUTES", "10")
-    monkeypatch.setenv("OTP_MAX_ATTEMPTS", "5")
-    monkeypatch.setenv("OTP_RESEND_COOLDOWN_SECONDS", "60")
     monkeypatch.setenv("REMINDER_DAYS_LIST", "30,7")
+    monkeypatch.setenv("SMTP_USER", "")
+    monkeypatch.setenv("SMTP_APP_PASSWORD", "")
     monkeypatch.setenv("COOKIE_SECURE", "false")
     get_settings.cache_clear()
 
@@ -45,12 +72,13 @@ def fake_db(tmp_path: Path, monkeypatch):
 
 @pytest.fixture
 def sent_emails(monkeypatch):
+    """Safety net: block real SMTP during all tests and capture outgoing messages."""
     outbox = []
 
-    def _fake_send(to_email: str, code: str, expire_minutes: int, smtp_config=None):
-        outbox.append({"to": to_email, "code": code, "expire_minutes": expire_minutes})
+    def _fake_smtp(*args, **kwargs):
+        outbox.append({"args": args, "kwargs": kwargs})
 
-    monkeypatch.setattr("app.routes.auth.send_password_reset_code_email", _fake_send)
+    monkeypatch.setattr("app.email_service.send_email", _fake_smtp)
     return outbox
 
 
@@ -66,27 +94,33 @@ def extract_csrf(html: str) -> str:
     return match.group(1)
 
 
+def extract_recovery_code(html: str) -> str:
+    match = re.search(r'id="recovery-code-value"[^>]*>([A-Z0-9\-]+)</code>', html)
+    assert match, "Expected one-time recovery code in signup/reset response"
+    return match.group(1)
+
+
 def signup_and_verify(
     client: TestClient,
     sent_emails: list,
-    email: str,
+    identifier: str,
     password: str = "StrongPass123!",
     name: str = "Test User",
-):
+    keep_signed_in: bool = False,
+) -> str:
+    """Create an account with email OR mobile number (no OTP) and return the one-time recovery code."""
     signup_page = client.get("/signup")
     csrf = extract_csrf(signup_page.text)
-    resp = client.post(
-        "/signup",
-        data={
-            "name": name,
-            "email": email,
-            "password": password,
-            "confirm_password": password,
-            "csrf_token": csrf,
-        },
-        follow_redirects=False,
-    )
-    assert resp.status_code == 303
-    assert resp.headers["location"] == "/"
+    data = {
+        "name": name,
+        "identifier": identifier,
+        "password": password,
+        "confirm_password": password,
+        "csrf_token": csrf,
+    }
+    if keep_signed_in:
+        data["keep_signed_in"] = "1"
+    resp = client.post("/signup", data=data, follow_redirects=False)
+    assert resp.status_code == 201
     assert "wk_session" in resp.cookies
-    return None
+    return extract_recovery_code(resp.text)

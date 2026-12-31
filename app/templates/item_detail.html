@@ -12,9 +12,9 @@
       </span>
     </div>
   </div>
-  <div class="actions-row">
+  <div class="actions-row" style="flex-wrap: wrap;">
     <a href="/" class="btn">Back to list</a>
-    <a href="/items/{{ item.id }}/bill" class="btn btn-primary" target="_blank" rel="noopener">Open bill</a>
+    <a href="/items/{{ item.id }}/bill" class="btn" target="_blank" rel="noopener">Open bill</a>
     <form method="post" action="/items/{{ item.id }}/delete" class="inline-form" data-confirm="Delete this item and its uploaded bill?">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit" class="btn btn-danger-soft">Delete</button>
@@ -44,17 +44,46 @@
       <div class="detail-value date-mono">{{ item.expiry_date }}</div>
     </div>
     <div class="detail-tile">
-      <div class="detail-label">Reminder emails</div>
+      <div class="detail-label">Email reminders</div>
       <div class="detail-value">
-        30d: {% if item.reminder_30_status == 'sent' %}Sent{% elif item.reminder_30_status == 'skipped' %}Skipped{% else %}Pending{% endif %}
-        &middot;
-        7d: {% if item.reminder_7_status == 'sent' %}Sent{% else %}Pending{% endif %}
+        30d: {{ item.email_30_status|capitalize }} &middot; 7d: {{ item.email_7_status|capitalize }}
+      </div>
+    </div>
+    <div class="detail-tile">
+      <div class="detail-label">Desktop reminders</div>
+      <div class="detail-value">
+        30d: {{ item.desktop_30_status|capitalize }} &middot; 7d: {{ item.desktop_7_status|capitalize }}
       </div>
     </div>
     <div class="detail-tile">
       <div class="detail-label">Uploaded file</div>
       <div class="detail-value">{{ item.original_filename }} ({{ item.file_size_kb }} KB)</div>
     </div>
+  </div>
+
+  <!-- Share Warranty PDF (ready for Email or WhatsApp) -->
+  <div style="margin: 1.5rem 0; padding: 1rem 1.2rem; border: 1px solid #e2e8f0; border-radius: 12px; background: #f8fafc;">
+    <h2 style="margin-top: 0;">Share warranty PDF</h2>
+    <p class="subtitle" style="margin-bottom: 0.75rem;">Downloads a single PDF with item details, days left, and the bill — ready to send by email or WhatsApp. Notes are excluded unless you tick the box.</p>
+    <form method="get" action="/items/{{ item.id }}/share.pdf" class="actions-row" style="gap: 1rem; flex-wrap: wrap;">
+      <label style="display: flex; align-items: center; gap: 0.45rem; margin: 0; font-weight: 500;">
+        <input type="checkbox" name="include_notes" value="1" style="width: auto;">
+        Include notes
+      </label>
+      <button type="submit" class="btn btn-primary">Share PDF</button>
+    </form>
+  </div>
+
+  <!-- Notes editor -->
+  <div style="margin-bottom: 1.5rem;">
+    <h2>Notes</h2>
+    <form method="post" action="/items/{{ item.id }}/notes">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="form-group">
+        <textarea id="notes" name="notes" rows="3" maxlength="2000" placeholder="Add serial number, store contact, or claim details...">{{ item.notes or '' }}</textarea>
+      </div>
+      <button type="submit" class="btn btn-sm" style="margin-top: 0.5rem;">Save notes</button>
+    </form>
   </div>
 
   <h2>Bill preview</h2>

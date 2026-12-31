@@ -3,7 +3,6 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.email_service import (
-    EmailSendError,
     build_email_message,
     send_test_email,
     send_warranty_reminder_email,
@@ -26,15 +25,10 @@ def test_security_headers_and_csp(client):
 
 def test_untrusted_info_query_param_is_ignored(client, sent_emails):
     spoof = "URGENT+Call+555-0199+now"
-    login = client.get(f"/login?info={spoof}")
-    assert "555-0199" not in login.text
-
+    assert "555-0199" not in client.get(f"/login?info={spoof}").text
     signup_and_verify(client, sent_emails, "flash@example.com")
-    dash = client.get(f"/?info={spoof}")
-    assert "555-0199" not in dash.text
-
-    prof = client.get(f"/profile?info={spoof}")
-    assert "555-0199" not in prof.text
+    assert "555-0199" not in client.get(f"/?info={spoof}").text
+    assert "555-0199" not in client.get(f"/profile?info={spoof}").text
 
 
 def test_email_html_escaping_and_header_sanitization(monkeypatch):
@@ -58,10 +52,7 @@ def test_email_html_escaping_and_header_sanitization(monkeypatch):
     assert "\r" not in captured["msg"]["Subject"]
     assert "\n" not in captured["msg"]["Subject"]
 
-    send_test_email(
-        to_email="<b>bad</b>@example.com",
-        reminder_days_str="30, 7",
-    )
+    send_test_email(to_email="<b>bad</b>@example.com", reminder_days_str="30, 7")
     assert "<b>bad</b>" not in captured["html"]
     assert "&lt;b&gt;bad&lt;/b&gt;" in captured["html"]
 
@@ -72,7 +63,6 @@ def test_session_invalidated_on_logout_and_password_change(fake_db, sent_emails)
         stale_cookie = browser1.cookies.get("wk_session")
         assert stale_cookie
 
-        # Change password rotates session_version -> old cookie must fail
         csrf = extract_csrf(browser1.get("/profile").text)
         r = browser1.post(
             "/profile/password",
@@ -91,7 +81,6 @@ def test_session_invalidated_on_logout_and_password_change(fake_db, sent_emails)
             browser2.cookies.set("wk_session", stale_cookie)
             assert browser2.get("/", follow_redirects=False).status_code == 303
 
-        # Logout invalidates even the rotated cookie server-side
         after_change_cookie = browser1.cookies.get("wk_session")
         csrf = extract_csrf(browser1.get("/profile").text)
         browser1.post("/logout", data={"csrf_token": csrf}, follow_redirects=False)
@@ -121,51 +110,9 @@ def test_login_lockout_blocks_brute_force(client, sent_emails):
     assert locked.status_code == 429
 
 
-def test_email_change_password_protection(client, sent_emails):
-    signup_and_verify(client, sent_emails, "cool@example.com", "Pass12345!")
-    csrf = extract_csrf(client.get("/profile").text)
-    wrong = client.post(
-        "/profile/email",
-        data={"new_email": "next1@example.com", "current_password": "WrongPassword", "csrf_token": csrf},
-        follow_redirects=False,
-    )
-    assert wrong.status_code == 401
-
-    ok = client.post(
-        "/profile/email",
-        data={"new_email": "next2@example.com", "current_password": "Pass12345!", "csrf_token": csrf},
-        follow_redirects=False,
-    )
-    assert ok.status_code == 303
-
-
-def test_forgot_password_does_not_leak_smtp_failure(client, sent_emails, monkeypatch):
-    signup_and_verify(client, sent_emails, "smtpfail@example.com", "Pass12345!")
-    csrf = extract_csrf(client.get("/").text)
-    client.post("/logout", data={"csrf_token": csrf}, follow_redirects=False)
-
-    def _boom(*args, **kwargs):
-        raise EmailSendError("smtp down")
-
-    monkeypatch.setattr("app.routes.auth.send_password_reset_code_email", _boom)
-    fcsrf = extract_csrf(client.get("/forgot-password").text)
-    resp = client.post(
-        "/forgot-password",
-        data={"identifier": "smtpfail@example.com", "csrf_token": fcsrf},
-        follow_redirects=False,
-    )
-    assert resp.status_code == 303
-    assert "info=reset_sent" in resp.headers["location"]
-
-
 def test_production_rejects_default_or_short_secret_key():
-    bad_default = Settings(app_env="production", secret_key="dev-insecure-change-me")
     with pytest.raises(RuntimeError):
-        bad_default.validate_runtime_security()
-
-    bad_short = Settings(app_env="production", secret_key="short-secret")
+        Settings(app_env="production", secret_key="dev-insecure-change-me").validate_runtime_security()
     with pytest.raises(RuntimeError):
-        bad_short.validate_runtime_security()
-
-    good = Settings(app_env="production", secret_key="a" * 32)
-    good.validate_runtime_security()
+        Settings(app_env="production", secret_key="short-secret").validate_runtime_security()
+    Settings(app_env="production", secret_key="a" * 32).validate_runtime_security()

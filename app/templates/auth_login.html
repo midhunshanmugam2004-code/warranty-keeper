@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% block title %}Log in &middot; Warranty Keeper{% endblock %}
+{% block title %}Sign in &middot; Warranty Keeper{% endblock %}
 {% block content %}
 <div class="auth-shell">
   <aside class="auth-aside">
     <div>
-      <span class="auth-badge">100% Local &amp; Private</span>
+      <span class="auth-badge">100% Local &amp; Offline</span>
       <h2>Never miss a warranty claim again.</h2>
-      <p>Keep all your bills safely on your laptop and get notified before coverage runs out.</p>
+      <p>Keep all your bills safely on this computer and get notified before coverage runs out.</p>
     </div>
 
     <ul class="feature-list">
@@ -22,27 +22,30 @@
       <li>
         <span class="feature-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-            <path d="M9 12l2 2 4-4"/>
-          </svg>
-        </span>
-        <span>Strictly verifies dates match the uploaded file</span>
-      </li>
-      <li>
-        <span class="feature-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
             <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
           </svg>
         </span>
-        <span>Automatic email reminders 30 days &amp; 7 days before expiry</span>
+        <span>Desktop &amp; email reminders 30 days and 7 days before expiry</span>
+      </li>
+      <li>
+        <span class="feature-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="18" cy="5" r="3"/>
+            <circle cx="6" cy="12" r="3"/>
+            <circle cx="18" cy="19" r="3"/>
+            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
+            <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+          </svg>
+        </span>
+        <span>Share a single warranty PDF via email or WhatsApp</span>
       </li>
     </ul>
   </aside>
 
   <section class="auth-main">
     <h1>Welcome back</h1>
-    <p class="subtitle">Log in to view your saved warranties and bills.</p>
+    <p class="subtitle">Sign in with your email address or mobile number.</p>
 
     {% if info %}
       <div class="alert alert-info">{{ info }}</div>
@@ -68,7 +71,7 @@
       <div class="form-group">
         <div class="label-row">
           <label for="password">Password</label>
-          <a href="/forgot-password" class="forgot-link">Forgot password?</a>
+          <a href="/forgot-password" class="forgot-link">Use recovery code</a>
         </div>
         <div class="input-wrap">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -79,7 +82,12 @@
         </div>
       </div>
 
-      <button type="submit" class="btn btn-primary btn-block" style="margin-top: 0.4rem;">Log in</button>
+      <div class="form-group" style="display: flex; align-items: center; gap: 0.5rem;">
+        <input id="keep_signed_in" name="keep_signed_in" type="checkbox" value="1" {% if keep_signed_in %}checked{% endif %} style="width: auto;">
+        <label for="keep_signed_in" style="margin: 0; font-weight: 500;">Keep me signed in <span class="optional">(enables tray reminders)</span></label>
+      </div>
+
+      <button type="submit" class="btn btn-primary btn-block" style="margin-top: 0.4rem;">Sign in</button>
     </form>
 
     <div class="auth-footer">

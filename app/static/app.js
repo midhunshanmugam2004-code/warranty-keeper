@@ -26,6 +26,20 @@
     });
   }
 
+  // Copy one-time recovery code button
+  var copyBtn = document.getElementById("copy-recovery-btn");
+  var codeEl = document.getElementById("recovery-code-value");
+  if (copyBtn && codeEl && navigator.clipboard) {
+    copyBtn.addEventListener("click", function () {
+      navigator.clipboard.writeText(codeEl.textContent.trim()).then(function () {
+        copyBtn.textContent = "Copied!";
+        setTimeout(function () {
+          copyBtn.textContent = "Copy code";
+        }, 2000);
+      }).catch(function () {});
+    });
+  }
+
   // Register PWA service worker so app is installable on desktop, laptop & mobile
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", function () {

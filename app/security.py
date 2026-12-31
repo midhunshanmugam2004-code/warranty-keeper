@@ -16,20 +16,20 @@ CSRF_COOKIE_NAME = "wk_csrf"
 
 _password_hasher = PasswordHash.recommended()
 _PHONE_ALLOWED_RE = re.compile(r"^[+\d\s\-()]+$")
+_RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # No ambiguous 0/O/1/I
 
 INFO_MESSAGES: dict[str, str] = {
-    "logged_out": "You have been logged out.",
-    "already_verified": "Email already verified. Please log in.",
-    "password_updated": "Password updated successfully. Please log in.",
+    "logged_out": "You have been signed out.",
+    "password_updated": "Password updated successfully. Please sign in.",
     "password_changed": "Password changed successfully.",
-    "reset_sent": "If a verified account matches, we sent a 6-digit reset code to its email address.",
     "profile_updated": "Profile updated successfully.",
-    "email_change_sent": "We sent a 6-digit confirmation code to your new email address.",
-    "email_updated": "Email address updated. Reminders will be sent to your new login email.",
-    "settings_saved": "Email and reminder settings saved on this device.",
-    "test_email_sent": "Test email sent! Check your login email inbox.",
-    "smtp_reset": "Cleared saved email overrides. Using .env defaults again.",
+    "email_updated": "Reminder & login email updated.",
+    "settings_saved": "Notification and email settings saved.",
+    "test_email_sent": "Test email sent! Check your reminder email inbox.",
+    "test_desktop_sent": "Test desktop notification triggered.",
+    "smtp_reset": "Cleared saved SMTP overrides.",
     "item_deleted": "Item deleted.",
+    "notes_saved": "Notes updated.",
     "item_saved_bill": "Item saved using purchase and expiry dates read from your bill.",
     "item_saved_matched": "Item saved — your dates matched the bill.",
     "item_saved_manual": "Item saved with manual dates (no readable dates found in bill).",
@@ -69,33 +69,31 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         return False
 
 
-def generate_otp() -> str:
-    """Generate a cryptographically random 6-digit numeric verification code."""
-    return f"{secrets.randbelow(1_000_000):06d}"
+def generate_recovery_code() -> str:
+    """Generate a one-time 16-character recovery code formatted as XXXX-XXXX-XXXX-XXXX."""
+    chars = [secrets.choice(_RECOVERY_ALPHABET) for _ in range(16)]
+    return "-".join("".join(chars[i : i + 4]) for i in range(0, 16, 4))
 
 
-def hash_scoped_otp(purpose: str, subject: str, code: str) -> str:
-    """Hash a 6-digit OTP with HMAC-SHA256 bound to a purpose and subject."""
-    settings = get_settings()
-    message = f"{purpose}:{subject.strip().lower()}:{code.strip()}".encode("utf-8")
-    return hmac.new(settings.secret_key.encode("utf-8"), message, hashlib.sha256).hexdigest()
+def normalize_recovery_code(raw_code: str) -> str:
+    """Normalize user input by uppercasing and stripping spaces/hyphens."""
+    return re.sub(r"[\s\-]", "", (raw_code or "")).upper()
 
 
-def verify_scoped_otp_hash(purpose: str, subject: str, code: str, expected_hash: str) -> bool:
-    if not code or not expected_hash:
+def hash_recovery_code(raw_code: str) -> str:
+    return hash_password(normalize_recovery_code(raw_code))
+
+
+def verify_recovery_code(raw_code: str, expected_hash: str) -> bool:
+    normalized = normalize_recovery_code(raw_code)
+    if len(normalized) != 16 or not expected_hash:
         return False
-    actual = hash_scoped_otp(purpose, subject, code)
-    return hmac.compare_digest(actual, expected_hash)
-
-
-def otp_expiry_time() -> datetime:
-    settings = get_settings()
-    return datetime.now(timezone.utc) + timedelta(minutes=settings.otp_expire_minutes)
+    return verify_password(normalized, expected_hash)
 
 
 def _session_serializer() -> URLSafeTimedSerializer:
     settings = get_settings()
-    return URLSafeTimedSerializer(settings.secret_key, salt="wk-session-v2")
+    return URLSafeTimedSerializer(settings.secret_key, salt="wk-session-v3")
 
 
 def _csrf_serializer() -> URLSafeTimedSerializer:
@@ -103,18 +101,27 @@ def _csrf_serializer() -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(settings.secret_key, salt="wk-csrf-v1")
 
 
-def create_session_cookie(response: Response, user_id: str, session_version: int = 0) -> None:
+def create_session_cookie(
+    response: Response,
+    user_id: str,
+    session_version: int = 0,
+    keep_signed_in: bool = False,
+) -> None:
     settings = get_settings()
-    token = _session_serializer().dumps({"uid": user_id, "sv": int(session_version)})
-    response.set_cookie(
-        key=SESSION_COOKIE_NAME,
-        value=token,
-        max_age=settings.session_max_age_seconds,
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
-        path="/",
+    token = _session_serializer().dumps(
+        {"uid": user_id, "sv": int(session_version), "keep": bool(keep_signed_in)}
     )
+    cookie_kwargs: dict = {
+        "key": SESSION_COOKIE_NAME,
+        "value": token,
+        "httponly": True,
+        "samesite": "lax",
+        "secure": settings.cookie_secure,
+        "path": "/",
+    }
+    if keep_signed_in:
+        cookie_kwargs["max_age"] = settings.keep_signed_in_max_age_seconds
+    response.set_cookie(**cookie_kwargs)
 
 
 def clear_session_cookie(response: Response) -> None:
@@ -134,12 +141,16 @@ def get_session_data(request: Request) -> tuple[str, int] | None:
     if not token:
         return None
     settings = get_settings()
+    # First unpack with the larger bound, then enforce the token's own keep flag
     try:
-        data = _session_serializer().loads(token, max_age=settings.session_max_age_seconds)
+        data = _session_serializer().loads(token, max_age=settings.keep_signed_in_max_age_seconds)
         uid = data.get("uid")
         sv = data.get("sv")
+        keep = bool(data.get("keep", False))
         if not uid or not isinstance(sv, int):
             return None
+        if not keep:
+            _session_serializer().loads(token, max_age=settings.session_max_age_seconds)
         return str(uid), sv
     except (BadSignature, SignatureExpired):
         return None
@@ -201,7 +212,6 @@ def _rate_limit_id(scope: str, key: str) -> str:
 
 
 def is_locked_out(db, scope: str, key: str, max_attempts: int | None = None, now: datetime | None = None) -> bool:
-    """Return True if the (scope, key) failure counter has reached max_attempts and has not expired."""
     settings = get_settings()
     limit = max_attempts if max_attempts is not None else settings.login_max_attempts
     ref_now = now if now is not None else datetime.now(timezone.utc)
@@ -223,7 +233,6 @@ def record_rate_limit_hit(
     window_seconds: int,
     now: datetime | None = None,
 ) -> int:
-    """Increment a fixed-window counter in MongoDB and return the updated count."""
     ref_now = now if now is not None else datetime.now(timezone.utc)
     doc_id = _rate_limit_id(scope, key)
     expires_at = ref_now + timedelta(seconds=window_seconds)
@@ -265,7 +274,6 @@ def consume_rate_limit(
     window_seconds: int | None = None,
     now: datetime | None = None,
 ) -> bool:
-    """Return True if the request is allowed, False if the rate limit is exceeded."""
     settings = get_settings()
     max_req = limit if limit is not None else settings.rate_limit_max_requests
     window = window_seconds if window_seconds is not None else settings.rate_limit_window_seconds

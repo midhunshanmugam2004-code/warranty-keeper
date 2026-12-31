@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime, timezone
 from urllib.parse import quote
 
@@ -5,12 +6,13 @@ from bson import ObjectId
 from bson.errors import InvalidId
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from pymongo import ASCENDING
 
 from app.bill_reader import extract_bill_info, months_between
 from app.config import get_settings
 from app.db import get_db
+from app.pdf_share import build_share_pdf
 from app.security import resolve_info_message, verify_csrf_token
 from app.settings_store import get_effective_settings
 from app.utils import (
@@ -60,13 +62,22 @@ def _decorate_item(doc: dict, today: date | None = None) -> dict:
     source_key = doc.get("date_source", "manual")
     source_label, source_badge = _DATE_SOURCE_LABELS.get(source_key, ("Manual entry", "muted"))
 
+    notifications_map = doc.get("notifications") or {}
+    email_map = notifications_map.get("email") or {}
+    desktop_map = notifications_map.get("desktop") or {}
     reminders_map = doc.get("reminders") or {}
-    r30_status = (reminders_map.get("30") or {}).get("status", "pending")
-    r7_status = (reminders_map.get("7") or {}).get("status", "sent" if doc.get("reminder_sent") else "pending")
+
+    email_30_status = (email_map.get("30") or reminders_map.get("30") or {}).get("status", "pending")
+    email_7_status = (email_map.get("7") or reminders_map.get("7") or {}).get(
+        "status", "sent" if doc.get("reminder_sent") else "pending"
+    )
+    desktop_30_status = (desktop_map.get("30") or {}).get("status", "pending")
+    desktop_7_status = (desktop_map.get("7") or {}).get("status", "pending")
 
     return {
         "id": str(doc["_id"]),
         "name": doc["name"],
+        "notes": doc.get("notes", ""),
         "purchase_date": doc["purchase_date"],
         "warranty_months": doc["warranty_months"],
         "expiry_date": doc["expiry_date"],
@@ -78,8 +89,10 @@ def _decorate_item(doc: dict, today: date | None = None) -> dict:
         "file_size_kb": max(1, round(doc.get("file_size", 0) / 1024)),
         "reminder_sent": bool(doc.get("reminder_sent", False)),
         "reminder_sent_at": doc.get("reminder_sent_at"),
-        "reminder_30_status": r30_status,
-        "reminder_7_status": r7_status,
+        "email_30_status": email_30_status,
+        "email_7_status": email_7_status,
+        "desktop_30_status": desktop_30_status,
+        "desktop_7_status": desktop_7_status,
         "date_source": source_key,
         "date_source_label": source_label,
         "date_source_badge": source_badge,
@@ -106,7 +119,7 @@ def dashboard(request: Request, info: str = ""):
     items = [_decorate_item(doc, today=today) for doc in cursor]
     expiring_soon = sum(1 for item in items if 0 <= item["days_left"] <= 30)
     expired_count = sum(1 for item in items if item["days_left"] < 0)
-    effective = get_effective_settings(db)
+    effective = get_effective_settings(db, user=user)
 
     return render(
         request,
@@ -118,6 +131,8 @@ def dashboard(request: Request, info: str = ""):
             "expired_count": expired_count,
             "reminder_days_str": effective["reminder_days_str"],
             "smtp_configured": effective["smtp_configured"],
+            "email_enabled": effective["email_enabled"],
+            "reminder_email": effective["reminder_email"],
             "info": resolve_info_message(info),
         },
     )
@@ -146,6 +161,7 @@ async def create_item(
     purchase_date: str = Form(""),
     warranty_months: str = Form(""),
     expiry_date: str = Form(""),
+    notes: str = Form(""),
     bill: UploadFile = File(...),
     csrf_token: str = Form(""),
 ):
@@ -154,11 +170,13 @@ async def create_item(
         return RedirectResponse("/login", status_code=303)
 
     settings = get_settings()
+    clean_notes = notes.strip()[:2000]
     form_ctx = {
         "name": name,
         "purchase_date": purchase_date,
         "warranty_months": warranty_months,
         "expiry_date": expiry_date,
+        "notes": clean_notes,
         "max_upload_mb": settings.max_upload_mb,
         "today_iso": date.today().isoformat(),
     }
@@ -356,6 +374,7 @@ async def create_item(
     doc = {
         "user_id": user["_id"],
         "name": clean_name,
+        "notes": clean_notes,
         "purchase_date": final_purchase.isoformat(),
         "warranty_months": final_months,
         "expiry_date": final_expiry.isoformat(),
@@ -505,3 +524,83 @@ def delete_item(request: Request, item_id: str, csrf_token: str = Form("")):
 
     delete_bill_file(doc.get("stored_filename", ""))
     return RedirectResponse("/?info=item_deleted", status_code=303)
+
+
+@router.post("/items/{item_id}/notes")
+def update_item_notes(
+    request: Request,
+    item_id: str,
+    notes: str = Form(""),
+    csrf_token: str = Form(""),
+):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    if not verify_csrf_token(request, csrf_token):
+        return render(
+            request,
+            "error.html",
+            {"status_code": 403, "message": "Invalid or expired form token."},
+            status_code=403,
+        )
+    oid = _parse_object_id(item_id)
+    if not oid:
+        return render(
+            request,
+            "error.html",
+            {"status_code": 404, "message": "Warranty item not found."},
+            status_code=404,
+        )
+    res = get_db().items.update_one(
+        {"_id": oid, "user_id": user["_id"]},
+        {"$set": {"notes": notes.strip()[:2000], "updated_at": datetime.now(timezone.utc)}},
+    )
+    if res.matched_count == 0:
+        return render(
+            request,
+            "error.html",
+            {"status_code": 404, "message": "Warranty item not found."},
+            status_code=404,
+        )
+    return RedirectResponse(f"/items/{item_id}?info=notes_saved", status_code=303)
+
+
+@router.get("/items/{item_id}/share.pdf")
+def share_item_pdf(request: Request, item_id: str, include_notes: str = "0"):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    oid = _parse_object_id(item_id)
+    if not oid:
+        return render(
+            request,
+            "error.html",
+            {"status_code": 404, "message": "Warranty item not found."},
+            status_code=404,
+        )
+
+    doc = get_db().items.find_one({"_id": oid, "user_id": user["_id"]})
+    if not doc:
+        return render(
+            request,
+            "error.html",
+            {"status_code": 404, "message": "Warranty item not found."},
+            status_code=404,
+        )
+
+    with_notes = include_notes.lower() in ("1", "true", "on", "yes")
+    bill_path = resolve_bill_path(doc.get("stored_filename", ""))
+    pdf_bytes = build_share_pdf(doc, bill_path, include_notes=with_notes)
+
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", doc.get("name", "warranty")).strip("_")[:60] or "warranty"
+    filename = f"{slug}_warranty.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f"attachment; filename=\"{filename}\"; filename*=UTF-8''{quote(filename)}",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+        },
+    )

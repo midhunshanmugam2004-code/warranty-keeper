@@ -103,6 +103,13 @@ def update_profile_info(
         else:
             unset_doc["phone_local_10"] = ""
     else:
+        if not user.get("email"):
+            return render(
+                request,
+                "profile.html",
+                _profile_context(user, error="Add an email address before removing your mobile number."),
+                status_code=400,
+            )
         unset_doc["phone"] = ""
         unset_doc["phone_digits"] = ""
         unset_doc["phone_local_10"] = ""
@@ -169,17 +176,16 @@ def update_email(
     clear_rate_limit(db, "profile_pw_fail", pw_lock_key)
 
     try:
-        validated = validate_email(new_email.strip(), check_deliverability=False)
-        clean_new = validated.normalized.lower()
+        clean_new = validate_email(new_email.strip(), check_deliverability=False).normalized.lower()
     except EmailNotValidError:
         return render(
             request,
             "profile.html",
-            _profile_context(user, email_error="Please enter a valid new email address."),
+            _profile_context(user, email_error="Please enter a valid email address."),
             status_code=400,
         )
 
-    if clean_new == user["email"]:
+    if clean_new == user.get("email"):
         return render(
             request,
             "profile.html",
@@ -187,8 +193,7 @@ def update_email(
             status_code=400,
         )
 
-    taken = db.users.find_one({"email": clean_new, "_id": {"$ne": user["_id"]}})
-    if taken:
+    if db.users.find_one({"email": clean_new, "_id": {"$ne": user["_id"]}}):
         return render(
             request,
             "profile.html",
@@ -201,14 +206,8 @@ def update_email(
         updated_user = db.users.find_one_and_update(
             {"_id": user["_id"]},
             {
-                "$set": {"email": clean_new, "verified_at": now, "updated_at": now},
+                "$set": {"email": clean_new, "is_verified": True, "updated_at": now},
                 "$inc": {"session_version": 1},
-                "$unset": {
-                    "pending_email": "",
-                    "email_change_code_hash": "",
-                    "email_change_expires_at": "",
-                    "email_change_attempts": "",
-                },
             },
             return_document=ReturnDocument.AFTER,
         )
@@ -222,7 +221,7 @@ def update_email(
 
     response = RedirectResponse("/profile?info=email_updated", status_code=303)
     new_sv = int((updated_user or user).get("session_version", 0))
-    create_session_cookie(response, str(user["_id"]), new_sv)
+    create_session_cookie(response, str(user["_id"]), new_sv, keep_signed_in=bool(user.get("keep_signed_in", False)))
     return response
 
 
@@ -297,5 +296,5 @@ def change_password(
     )
     response = RedirectResponse("/profile?info=password_changed", status_code=303)
     new_sv = int((updated_user or user).get("session_version", 0))
-    create_session_cookie(response, str(user["_id"]), new_sv)
+    create_session_cookie(response, str(user["_id"]), new_sv, keep_signed_in=bool(user.get("keep_signed_in", False)))
     return response

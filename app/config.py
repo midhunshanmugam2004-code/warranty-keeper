@@ -7,7 +7,8 @@ class Settings(BaseSettings):
     secret_key: str = "dev-insecure-change-me"
     app_base_url: str = "http://localhost:8000"
     cookie_secure: bool = False
-    session_max_age_seconds: int = 604800  # 7 days
+    session_max_age_seconds: int = 43200  # 12 hours (when "Keep me signed in" is unchecked)
+    keep_signed_in_max_age_seconds: int = 2592000  # 30 days (when "Keep me signed in" is checked)
 
     mongo_uri: str = "mongodb://mongodb:27017/warranty_keeper"
     mongo_db_name: str = "warranty_keeper"
@@ -28,6 +29,7 @@ class Settings(BaseSettings):
     reminder_days_list: str = "30,7"
     reminder_run_hour: int = 9
     reminder_run_minute: int = 0
+    reminder_poll_seconds: int = 900  # 15 minutes (retries offline emails & fires desktop alerts)
     tz: str = "Asia/Kolkata"
 
     smtp_host: str = "smtp.gmail.com"

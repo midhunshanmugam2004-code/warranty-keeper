@@ -18,9 +18,17 @@
 {% if info %}
   <div class="alert alert-info">{{ info }}</div>
 {% endif %}
-{% if not smtp_configured %}
+{% if not email_enabled %}
   <div class="alert alert-info">
-    Email reminders aren't configured on this device yet. <a href="/settings">Open Settings</a> to add your Gmail App Password for 30-day &amp; 7-day expiry reminders.
+    Email reminders are turned off in <a href="/settings">Settings</a>.
+  </div>
+{% elif not reminder_email %}
+  <div class="alert alert-info">
+    Add a reminder email in <a href="/settings">Settings</a> to receive 30-day &amp; 7-day email reminders.
+  </div>
+{% elif not smtp_configured %}
+  <div class="alert alert-info">
+    SMTP isn't configured yet. <a href="/settings">Open Settings</a> to add your Gmail App Password (saved in OS keyring).
   </div>
 {% endif %}
 
@@ -106,23 +114,14 @@
               </td>
               <td>
                 <div class="actions-row" style="gap: 0.3rem; flex-wrap: wrap;">
-                  {% if item.reminder_30_status == 'sent' %}
-                    <span class="badge badge-muted">30d Sent</span>
-                  {% elif item.reminder_30_status == 'skipped' %}
-                    <span class="badge badge-muted">30d Skipped</span>
-                  {% else %}
-                    <span class="hint" style="margin: 0;">30d Pending</span>
-                  {% endif %}
-                  {% if item.reminder_7_status == 'sent' %}
-                    <span class="badge badge-muted">7d Sent</span>
-                  {% else %}
-                    <span class="hint" style="margin: 0;">7d Pending</span>
-                  {% endif %}
+                  <span class="badge badge-muted" title="Email 30d / 7d">E: {{ '30d✓' if item.email_30_status == 'sent' else ('30d–' if item.email_30_status == 'skipped' else '30d·') }} {{ '7d✓' if item.email_7_status == 'sent' else '7d·' }}</span>
+                  <span class="badge badge-muted" title="Desktop 30d / 7d">D: {{ '30d✓' if item.desktop_30_status == 'sent' else ('30d–' if item.desktop_30_status == 'skipped' else '30d·') }} {{ '7d✓' if item.desktop_7_status == 'sent' else '7d·' }}</span>
                 </div>
               </td>
               <td class="text-right">
                 <div class="row-actions">
                   <a class="btn btn-sm" href="/items/{{ item.id }}">View</a>
+                  <a class="btn btn-sm" href="/items/{{ item.id }}/share.pdf" title="Share PDF (notes excluded)">Share</a>
                   <form method="post" action="/items/{{ item.id }}/delete" class="inline-form" data-confirm="Delete this item and its uploaded bill?">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                     <button type="submit" class="btn btn-danger-soft btn-sm">Delete</button>

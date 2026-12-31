@@ -15,7 +15,6 @@ class EmailSendError(RuntimeError):
 
 
 def _sanitize_header_value(value: str) -> str:
-    """Strip CR/LF characters to prevent email header injection."""
     return value.replace("\r", " ").replace("\n", " ").strip()
 
 
@@ -44,7 +43,6 @@ def build_email_message(
     body_html: str | None = None,
     smtp_config: dict | None = None,
 ) -> EmailMessage:
-    """Build an RFC-5322-compliant email with Date, Message-ID, and Reply-To headers."""
     cfg = _resolve_smtp_config(smtp_config)
     smtp_user = cfg.get("smtp_user", "")
     smtp_from_name = cfg.get("smtp_from_name", "Warranty Keeper")
@@ -76,7 +74,7 @@ def send_email(
     cfg = _resolve_smtp_config(smtp_config)
     if not cfg.get("smtp_configured"):
         raise EmailSendError(
-            "SMTP email is not configured yet. Open Settings in the app (or set SMTP_USER and SMTP_APP_PASSWORD in .env)."
+            "SMTP email is not configured yet. Open Settings to add your sender email and app password."
         )
 
     msg = build_email_message(to_email, subject, body_text, body_html, smtp_config=cfg)
@@ -91,40 +89,8 @@ def send_email(
             server.send_message(msg)
         logger.info("Email sent to %s (subject=%r)", _sanitize_header_value(to_email), _sanitize_header_value(subject))
     except (smtplib.SMTPException, OSError) as exc:
-        logger.error("Failed to send email to %s: %s", _sanitize_header_value(to_email), exc)
-        raise EmailSendError(f"SMTP error: {exc}") from exc
-
-
-def send_password_reset_code_email(
-    to_email: str,
-    code: str,
-    expire_minutes: int,
-    smtp_config: dict | None = None,
-) -> None:
-    subject = "Reset your Warranty Keeper password"
-    body_text = (
-        f"Hi,\n\n"
-        f"Someone requested a password reset for your Warranty Keeper account.\n"
-        f"Your 6-digit reset code is {code}.\n\n"
-        f"This code expires in {expire_minutes} minutes.\n"
-        f"If you did not request a reset, you can safely ignore this message — your password has not changed.\n\n"
-        f"Thanks,\n"
-        f"Warranty Keeper\n"
-    )
-    body_html = (
-        "<!doctype html><html><body style='font-family: Arial, sans-serif; color: #1e293b; line-height: 1.5;'>"
-        "<div style='max-width: 480px; margin: 0 auto; padding: 16px;'>"
-        "<p>Hi,</p>"
-        "<p>Someone requested a password reset for your Warranty Keeper account.</p>"
-        "<p>Your 6-digit reset code is:</p>"
-        f"<p style='font-size: 26px; letter-spacing: 5px; font-weight: 700; color: #0f172a; "
-        f"background: #f1f5f9; padding: 12px 18px; display: inline-block; border-radius: 8px; margin: 8px 0;'>{_esc(code)}</p>"
-        f"<p>This code expires in <strong>{_esc(expire_minutes)} minutes</strong>.</p>"
-        "<p style='color: #64748b; font-size: 13px;'>If you did not request a reset, ignore this message — your password has not changed.</p>"
-        "<p>Thanks,<br>Warranty Keeper</p>"
-        "</div></body></html>"
-    )
-    send_email(to_email, subject, body_text, body_html, smtp_config=smtp_config)
+        logger.error("Failed to send email to %s: %s", _sanitize_header_value(to_email), type(exc).__name__)
+        raise EmailSendError(f"SMTP error: {type(exc).__name__}") from exc
 
 
 def send_warranty_reminder_email(
@@ -154,7 +120,7 @@ def send_warranty_reminder_email(
         f"Purchase date: {purchase_date}\n"
         f"Warranty length: {warranty_months} months\n"
         f"Expiry date: {expiry_date} ({timing})\n\n"
-        f"Open Warranty Keeper on your device if you need to view or download the bill.\n\n"
+        f"Open Warranty Keeper on your device if you need to view, share, or download the bill.\n\n"
         f"Thanks,\n"
         f"Warranty Keeper\n"
     )
@@ -168,7 +134,7 @@ def send_warranty_reminder_email(
         f"<tr><td style='padding: 6px 14px 6px 0; color: #64748b;'>Warranty length</td><td>{_esc(warranty_months)} months</td></tr>"
         f"<tr><td style='padding: 6px 14px 6px 0; color: #64748b;'>Expiry date</td><td><strong>{_esc(expiry_date)}</strong></td></tr>"
         "</table>"
-        "<p style='color: #64748b; font-size: 13px;'>Open Warranty Keeper on your device if you need to view or download the bill.</p>"
+        "<p style='color: #64748b; font-size: 13px;'>Open Warranty Keeper on your device if you need to view, share, or download the bill.</p>"
         "<p>Thanks,<br>Warranty Keeper</p>"
         "</div></body></html>"
     )
@@ -180,7 +146,7 @@ def send_test_email(to_email: str, smtp_config: dict | None = None, reminder_day
     body_text = (
         f"Hi,\n\n"
         f"Your Warranty Keeper email settings are working!\n"
-        f"Expiry reminders will be sent to {to_email} before expiry ({reminder_days_str} days before).\n\n"
+        f"Expiry reminders will be sent to {to_email} ({reminder_days_str} days before expiry).\n\n"
         f"Thanks,\n"
         f"Warranty Keeper\n"
     )

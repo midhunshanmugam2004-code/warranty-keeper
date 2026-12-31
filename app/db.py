@@ -26,7 +26,19 @@ def get_db() -> Database:
 
 def ensure_indexes(db: Database | None = None) -> None:
     target = db if db is not None else get_db()
-    target.users.create_index([("email", ASCENDING)], unique=True, name="uniq_user_email")
+    # Sparse unique indexes allow users who sign up with email-only OR mobile-only.
+    try:
+        existing = target.users.index_information()
+        if "uniq_user_email" in existing and not existing["uniq_user_email"].get("sparse"):
+            target.users.drop_index("uniq_user_email")
+    except Exception:
+        pass
+    target.users.create_index(
+        [("email", ASCENDING)],
+        unique=True,
+        sparse=True,
+        name="uniq_user_email",
+    )
     target.users.create_index(
         [("phone_digits", ASCENDING)],
         unique=True,

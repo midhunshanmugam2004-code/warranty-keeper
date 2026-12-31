@@ -1,19 +1,9 @@
 {% extends "base.html" %}
-{% block title %}Forgot password &middot; Warranty Keeper{% endblock %}
+{% block title %}Reset Password &middot; Warranty Keeper{% endblock %}
 {% block content %}
-<div class="card auth-card" style="padding: 2rem;">
-  <div class="form-header-row" style="margin-bottom: 1.15rem;">
-    <span class="form-header-icon" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="3" y="11" width="18" height="11" rx="2"/>
-        <path d="M7 11V7a5 5 0 0 1 9.9-1"/>
-      </svg>
-    </span>
-    <div>
-      <h1 style="font-size: 1.45rem; margin-bottom: 0.15rem;">Forgot password?</h1>
-      <p class="subtitle" style="margin: 0;">We'll email a 6-digit reset code to your account.</p>
-    </div>
-  </div>
+<div class="card auth-card" style="max-width: 480px; margin: 2rem auto;">
+  <h1>Reset password</h1>
+  <p class="subtitle">Enter your email or mobile number plus your one-time recovery code (no OTPs or SMS).</p>
 
   {% if info %}
     <div class="alert alert-info">{{ info }}</div>
@@ -27,21 +17,29 @@
 
     <div class="form-group">
       <label for="identifier">Email or mobile number</label>
-      <div class="input-wrap">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
-          <circle cx="12" cy="7" r="4"/>
-        </svg>
-        <input id="identifier" name="identifier" type="text" value="{{ identifier or '' }}" placeholder="you@example.com or +91 9876543210" required autocomplete="username">
-      </div>
-      <span class="hint">The reset code is always sent to the account's verified email address.</span>
+      <input id="identifier" name="identifier" type="text" value="{{ identifier or '' }}" placeholder="you@example.com or +91 9876543210" required autocomplete="username">
     </div>
 
-    <button type="submit" class="btn btn-primary btn-block">Send reset code</button>
+    <div class="form-group">
+      <label for="recovery_code">One-time recovery code</label>
+      <input id="recovery_code" name="recovery_code" type="text" value="" placeholder="XXXX-XXXX-XXXX-XXXX" required autocomplete="off" style="font-family: monospace; letter-spacing: 0.06em;">
+    </div>
+
+    <div class="form-group">
+      <label for="new_password">New password</label>
+      <input id="new_password" name="new_password" type="password" minlength="8" placeholder="At least 8 characters" required autocomplete="new-password">
+    </div>
+
+    <div class="form-group">
+      <label for="confirm_password">Confirm new password</label>
+      <input id="confirm_password" name="confirm_password" type="password" minlength="8" placeholder="Re-enter new password" required autocomplete="new-password">
+    </div>
+
+    <button type="submit" class="btn btn-primary btn-block" style="margin-top: 0.4rem;">Reset password &amp; issue new code</button>
   </form>
 
   <div class="auth-footer">
-    Remembered it? <a href="/login">Back to log in</a>
+    Remembered it? <a href="/login">Back to sign in</a>
   </div>
 </div>
 {% endblock %}

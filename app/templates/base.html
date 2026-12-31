@@ -64,12 +64,12 @@
             </a>
             <form method="post" action="/logout" class="inline-form">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-              <button type="submit" class="btn-logout">Log out</button>
+              <button type="submit" class="btn-logout">Sign out</button>
             </form>
           </div>
         {% else %}
           <div class="nav-links">
-            <a href="/login" class="nav-pill {% if request.url.path == '/login' %}is-active{% endif %}">Log in</a>
+            <a href="/login" class="nav-pill {% if request.url.path == '/login' %}is-active{% endif %}">Sign in</a>
             <a href="/signup" class="btn btn-primary btn-sm nav-signup-btn">Sign up</a>
           </div>
         {% endif %}
