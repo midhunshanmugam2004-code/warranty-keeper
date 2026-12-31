@@ -79,15 +79,21 @@ def send_email(
 
     msg = build_email_message(to_email, subject, body_text, body_html, smtp_config=cfg)
     tls_context = ssl.create_default_context()
+    password = str(cfg["smtp_app_password"])
+    if str(cfg["smtp_host"]).lower().endswith(("gmail.com", "googlemail.com")):
+        password = password.replace(" ", "").replace("-", "").replace("\u00a0", "")
 
     try:
         with smtplib.SMTP(cfg["smtp_host"], int(cfg["smtp_port"]), timeout=20) as server:
             server.ehlo()
             server.starttls(context=tls_context)
             server.ehlo()
-            server.login(cfg["smtp_user"], cfg["smtp_app_password"])
+            server.login(cfg["smtp_user"], password)
             server.send_message(msg)
         logger.info("Email sent to %s (subject=%r)", _sanitize_header_value(to_email), _sanitize_header_value(subject))
+    except smtplib.SMTPAuthenticationError as exc:
+        logger.error("SMTP authentication failed for %s", _sanitize_header_value(to_email))
+        raise EmailSendError("SMTP login failed. Check your email address and 16-character app password.") from exc
     except (smtplib.SMTPException, OSError) as exc:
         logger.error("Failed to send email to %s: %s", _sanitize_header_value(to_email), type(exc).__name__)
         raise EmailSendError(f"SMTP error: {type(exc).__name__}") from exc

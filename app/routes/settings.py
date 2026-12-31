@@ -171,7 +171,10 @@ def save_settings_submit(
     parsed_days = parse_reminder_days(reminder_days_list)
 
     # Save app password EXCLUSIVELY in the OS keyring (NEVER in MongoDB, code, or logs)
-    clean_password = smtp_app_password.replace(" ", "").strip()
+    clean_password = smtp_app_password.strip()
+    if clean_host.lower().endswith(("gmail.com", "googlemail.com")):
+        # Gmail displays 16-char app passwords in groups separated by spaces or hyphens
+        clean_password = re.sub(r"[\s\-]+", "", clean_password)
     if clean_password:
         try:
             set_smtp_app_password(str(user["_id"]), clean_password)
