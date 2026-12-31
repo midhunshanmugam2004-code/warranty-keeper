@@ -7,4 +7,4 @@ resources:
   - mongodb.yaml
   - web.yaml
   - worker.yaml
-# Apply k8s/secret.yaml separately before or alongside this kustomization.
+# Copy k8s/secret.example.yaml to k8s/secret.yaml, fill in real values, and apply it separately.
