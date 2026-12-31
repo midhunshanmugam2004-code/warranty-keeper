@@ -14,7 +14,6 @@ class Settings(BaseSettings):
     mongo_db_name: str = "warranty_keeper"
 
     upload_dir: str = "/data/uploads"
-    keyring_dir: str = "/data/keyring"
     max_upload_mb: int = 5
 
     otp_expire_minutes: int = 10
@@ -28,9 +27,7 @@ class Settings(BaseSettings):
 
     reminder_days_before: int = 7
     reminder_days_list: str = "30,7"
-    reminder_run_hour: int = 9
-    reminder_run_minute: int = 0
-    reminder_poll_seconds: int = 900  # 15 minutes (retries offline emails & fires desktop alerts)
+    reminder_poll_seconds: int = 900  # 15 minutes (retries offline emails)
     tz: str = "Asia/Kolkata"
 
     smtp_host: str = "smtp.gmail.com"

@@ -1,33 +1,27 @@
 from tests.conftest import extract_csrf, signup_and_verify
 
 
-def test_profile_update_name_and_mobile_login(client, fake_db, sent_emails):
+def test_profile_update_name_and_hides_mobile(client, fake_db, sent_emails):
     signup_and_verify(client, sent_emails, "midhun@example.com", "OldPass123!", name="Old Name")
 
     page = client.get("/profile")
     assert page.status_code == 200
+    assert "mobile login" not in page.text.lower()
+    assert 'name="phone"' not in page.text
+    assert "Full name" in page.text
+    assert "Email address" in page.text
+    assert "Password" in page.text
     csrf = extract_csrf(page.text)
 
     resp = client.post(
         "/profile/info",
-        data={"name": "Midhun S", "phone": "+91 98765 43210", "csrf_token": csrf},
+        data={"name": "Midhun S", "csrf_token": csrf},
         follow_redirects=False,
     )
     assert resp.status_code == 303
     user = fake_db.users.find_one({"email": "midhun@example.com"})
     assert user["name"] == "Midhun S"
-    assert user["phone"] == "+919876543210"
-    assert user["phone_local_10"] == "9876543210"
-
-    csrf = extract_csrf(client.get("/profile").text)
-    client.post("/logout", data={"csrf_token": csrf}, follow_redirects=False)
-
-    login_csrf = extract_csrf(client.get("/login").text)
-    assert client.post(
-        "/login",
-        data={"identifier": "9876543210", "password": "OldPass123!", "csrf_token": login_csrf},
-        follow_redirects=False,
-    ).status_code == 303
+    assert "phone" not in user
 
 
 def test_profile_email_change_requires_password(client, fake_db, sent_emails):

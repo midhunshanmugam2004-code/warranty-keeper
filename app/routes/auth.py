@@ -1,83 +1,55 @@
 import logging
-import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from email_validator import EmailNotValidError, validate_email
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
-from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from app.config import get_settings
 from app.db import get_db
+from app.email_service import EmailSendError, send_otp_email
 from app.security import (
     clear_rate_limit,
     clear_session_cookie,
     consume_rate_limit,
     create_session_cookie,
-    generate_recovery_code,
+    generate_otp,
     get_client_ip,
+    hash_otp,
     hash_password,
-    hash_recovery_code,
     is_locked_out,
-    normalize_phone,
+    normalize_otp,
     record_rate_limit_hit,
     resolve_info_message,
     verify_csrf_token,
+    verify_otp,
     verify_password,
-    verify_recovery_code,
 )
+from app.settings_store import get_effective_settings
 from app.web import get_current_user, render
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _parse_identifier(raw_identifier: str) -> tuple[str | None, str | None, str | None]:
-    """Parse signup identifier as either email OR mobile number.
-
-    Returns (clean_email, phone_display, phone_digits). Raises ValueError on invalid input.
-    """
-    ident = (raw_identifier or "").strip()
+def _parse_email(raw_email: str) -> str:
+    """Validate and normalize an email address. Raises ValueError if invalid."""
+    ident = (raw_email or "").strip()
     if not ident:
-        raise ValueError("Enter an email address or a mobile number.")
-    if "@" in ident:
-        try:
-            clean_email = validate_email(ident, check_deliverability=False).normalized.lower()
-            return clean_email, None, None
-        except EmailNotValidError as exc:
-            raise ValueError("Please enter a valid email address.") from exc
-    parsed = normalize_phone(ident)
-    if not parsed:
-        raise ValueError("Enter a valid email address or mobile number (7 to 15 digits).")
-    phone_display, phone_digits = parsed
-    return None, phone_display, phone_digits
+        raise ValueError("Please enter your email address.")
+    try:
+        return validate_email(ident, check_deliverability=False).normalized.lower()
+    except EmailNotValidError as exc:
+        raise ValueError("Please enter a valid email address.") from exc
 
 
 def find_user_by_identifier(db, raw_identifier: str) -> dict | None:
-    """Look up a user by email address or mobile number."""
-    ident = (raw_identifier or "").strip()
-    if not ident:
+    """Look up a user by email address."""
+    ident = (raw_identifier or "").strip().lower()
+    if not ident or "@" not in ident:
         return None
-    if "@" in ident:
-        return db.users.find_one({"email": ident.lower()})
-    parsed = normalize_phone(ident)
-    if not parsed:
-        return None
-    _, digits = parsed
-    user = db.users.find_one({"phone_digits": digits})
-    if user:
-        return user
-    if len(digits) == 10:
-        matches = list(db.users.find({"phone_local_10": digits}).limit(2))
-        if len(matches) == 1:
-            return matches[0]
-        if not matches:
-            legacy_re = re.compile(rf"{re.escape(digits)}$")
-            legacy_matches = list(db.users.find({"phone_digits": legacy_re}).limit(2))
-            if len(legacy_matches) == 1:
-                return legacy_matches[0]
-    return None
+    return db.users.find_one({"email": ident})
 
 
 @router.get("/signup")
@@ -93,17 +65,15 @@ def signup_submit(
     name: str = Form(""),
     identifier: str = Form(""),
     email: str = Form(""),
-    phone: str = Form(""),
     password: str = Form(""),
     confirm_password: str = Form(""),
     keep_signed_in: str = Form(""),
     csrf_token: str = Form(""),
 ):
     clean_name = name.strip()
-    # Support unified "identifier" field as well as separate email/phone inputs
-    raw_ident = (identifier or email or phone).strip()
+    raw_ident = (email or identifier).strip()
     keep = keep_signed_in.lower() in ("1", "true", "on", "yes")
-    form_ctx = {"name": clean_name, "identifier": raw_ident, "keep_signed_in": keep}
+    form_ctx = {"name": clean_name, "identifier": raw_ident, "email": raw_ident, "keep_signed_in": keep}
 
     if not verify_csrf_token(request, csrf_token):
         return render(
@@ -139,7 +109,7 @@ def signup_submit(
         )
 
     try:
-        clean_email, phone_display, phone_digits = _parse_identifier(raw_ident)
+        clean_email = _parse_email(raw_ident)
     except ValueError as exc:
         return render(
             request,
@@ -164,42 +134,27 @@ def signup_submit(
             status_code=400,
         )
 
-    if clean_email and db.users.find_one({"email": clean_email}):
+    if db.users.find_one({"email": clean_email}):
         return render(
             request,
             "auth_signup.html",
             {**form_ctx, "error": "An account with that email already exists. Please sign in."},
             status_code=409,
         )
-    if phone_digits and db.users.find_one({"phone_digits": phone_digits}):
-        return render(
-            request,
-            "auth_signup.html",
-            {**form_ctx, "error": "An account with that mobile number already exists. Please sign in."},
-            status_code=409,
-        )
 
     now = datetime.now(timezone.utc)
-    recovery_code = generate_recovery_code()
-    display_name = clean_name or (clean_email.split("@", 1)[0] if clean_email else phone_display)
+    display_name = clean_name or clean_email.split("@", 1)[0]
 
     new_doc: dict = {
         "name": display_name,
+        "email": clean_email,
         "password_hash": hash_password(password),
-        "recovery_code_hash": hash_recovery_code(recovery_code),
         "is_verified": True,
         "keep_signed_in": keep,
         "session_version": 0,
         "created_at": now,
         "updated_at": now,
     }
-    if clean_email:
-        new_doc["email"] = clean_email
-    if phone_digits:
-        new_doc["phone"] = phone_display
-        new_doc["phone_digits"] = phone_digits
-        if len(phone_digits) >= 10:
-            new_doc["phone_local_10"] = phone_digits[-10:]
 
     try:
         result = db.users.insert_one(new_doc)
@@ -207,28 +162,11 @@ def signup_submit(
         return render(
             request,
             "auth_signup.html",
-            {**form_ctx, "error": "That email or mobile number is already registered."},
+            {**form_ctx, "error": "An account with that email already exists."},
             status_code=409,
         )
 
-    # Render the one-time recovery code ONCE directly (never stored in plaintext or URL).
-    response = render(
-        request,
-        "auth_recovery_show.html",
-        {
-            "recovery_code": recovery_code,
-            "heading": "Save your one-time recovery code",
-            "subheading": (
-                "Because Warranty Keeper runs locally with no OTPs or SMS, this code is the only way "
-                "to reset a forgotten password. Store it somewhere safe — it will not be shown again."
-            ),
-            "needs_email_reminder": not bool(clean_email),
-            "next_url": "/settings" if not clean_email else "/",
-            "next_label": "Add reminder email in Settings" if not clean_email else "Continue to My Warranties",
-            "signed_in": True,
-        },
-        status_code=201,
-    )
+    response = RedirectResponse("/", status_code=303)
     create_session_cookie(response, str(result.inserted_id), 0, keep_signed_in=keep)
     return response
 
@@ -286,7 +224,7 @@ def login_submit(
         return render(
             request,
             "auth_login.html",
-            {"identifier": raw_ident, "keep_signed_in": keep, "error": "Invalid email/mobile number or password."},
+            {"identifier": raw_ident, "keep_signed_in": keep, "error": "Invalid email address or password."},
             status_code=401,
         )
 
@@ -303,23 +241,181 @@ def login_submit(
 
 
 @router.get("/forgot-password")
-def forgot_password_page(request: Request, info: str = ""):
+def forgot_password_page(request: Request, info: str = "", step: str = "request", identifier: str = ""):
     if get_current_user(request):
         return RedirectResponse("/profile", status_code=303)
-    return render(request, "auth_forgot.html", {"info": resolve_info_message(info)})
+    active_step = "verify" if step == "verify" else "request"
+    return render(
+        request,
+        "auth_forgot.html",
+        {
+            "step": active_step,
+            "identifier": identifier.strip(),
+            "info": resolve_info_message(info),
+        },
+    )
 
 
 @router.post("/forgot-password")
-def forgot_password_submit(
+def forgot_password_request_otp(
     request: Request,
     identifier: str = Form(""),
-    recovery_code: str = Form(""),
+    csrf_token: str = Form(""),
+):
+    raw_ident = identifier.strip()
+    form_ctx = {"identifier": raw_ident, "step": "request"}
+
+    if not verify_csrf_token(request, csrf_token):
+        return render(
+            request,
+            "auth_forgot.html",
+            {**form_ctx, "error": "Invalid or expired form token. Please try again."},
+            status_code=403,
+        )
+
+    if not raw_ident:
+        return render(
+            request,
+            "auth_forgot.html",
+            {**form_ctx, "error": "Enter your registered email address."},
+            status_code=400,
+        )
+
+    settings = get_settings()
+    db = get_db()
+    client_ip = get_client_ip(request)
+    if not consume_rate_limit(
+        db,
+        "forgot_otp_ip",
+        client_ip,
+        limit=settings.rate_limit_max_requests,
+        window_seconds=settings.rate_limit_window_seconds,
+    ):
+        return render(
+            request,
+            "auth_forgot.html",
+            {**form_ctx, "error": "Too many OTP requests. Please try again later."},
+            status_code=429,
+        )
+
+    effective_env = get_effective_settings(db, user=None)
+    if not effective_env.get("smtp_configured"):
+        return render(
+            request,
+            "auth_forgot.html",
+            {
+                **form_ctx,
+                "error": (
+                    "Outgoing email is not configured on this computer yet. "
+                    "Set SMTP_USER and SMTP_APP_PASSWORD in .env to send OTP codes."
+                ),
+            },
+            status_code=503,
+        )
+
+    user = find_user_by_identifier(db, raw_ident)
+    if not user:
+        # Avoid leaking which emails/phones exist
+        return render(
+            request,
+            "auth_forgot.html",
+            {
+                "step": "verify",
+                "identifier": raw_ident,
+                "info": resolve_info_message("otp_sent"),
+            },
+        )
+
+    effective = get_effective_settings(db, user=user)
+    target_email = (effective.get("reminder_email") or user.get("email") or "").strip().lower()
+    if not target_email:
+        return render(
+            request,
+            "auth_forgot.html",
+            {
+                **form_ctx,
+                "error": "No email address is linked to this account.",
+            },
+            status_code=400,
+        )
+
+    now = datetime.now(timezone.utc)
+    otp_id = f"reset:{user['_id']}"
+    existing = db.otp_codes.find_one({"_id": otp_id})
+    if existing:
+        sent_at = existing.get("created_at")
+        if sent_at is not None and sent_at.tzinfo is None:
+            sent_at = sent_at.replace(tzinfo=timezone.utc)
+        if sent_at and (now - sent_at).total_seconds() < settings.otp_resend_cooldown_seconds:
+            wait_sec = max(1, int(settings.otp_resend_cooldown_seconds - (now - sent_at).total_seconds()))
+            return render(
+                request,
+                "auth_forgot.html",
+                {
+                    "step": "verify",
+                    "identifier": raw_ident,
+                    "error": f"Please wait {wait_sec} seconds before requesting another OTP.",
+                },
+                status_code=429,
+            )
+
+    otp_code = generate_otp()
+    expires_at = now + timedelta(minutes=settings.otp_expire_minutes)
+    db.otp_codes.replace_one(
+        {"_id": otp_id},
+        {
+            "_id": otp_id,
+            "user_id": user["_id"],
+            "email": target_email,
+            "otp_hash": hash_otp(otp_code),
+            "attempts": 0,
+            "max_attempts": settings.otp_max_attempts,
+            "created_at": now,
+            "expires_at": expires_at,
+        },
+        upsert=True,
+    )
+
+    try:
+        send_otp_email(
+            to_email=target_email,
+            otp_code=otp_code,
+            expire_minutes=settings.otp_expire_minutes,
+            purpose="password reset",
+            smtp_config=effective,
+        )
+    except EmailSendError as exc:
+        db.otp_codes.delete_one({"_id": otp_id})
+        logger.warning("Failed to send password reset OTP for user %s: %s", user["_id"], exc)
+        return render(
+            request,
+            "auth_forgot.html",
+            {**form_ctx, "error": f"Could not send OTP email: {exc}"},
+            status_code=502,
+        )
+
+    return render(
+        request,
+        "auth_forgot.html",
+        {
+            "step": "verify",
+            "identifier": raw_ident,
+            "info": resolve_info_message("otp_sent"),
+        },
+    )
+
+
+@router.post("/forgot-password/verify")
+def forgot_password_verify_otp(
+    request: Request,
+    identifier: str = Form(""),
+    otp_code: str = Form(""),
     new_password: str = Form(""),
     confirm_password: str = Form(""),
     csrf_token: str = Form(""),
 ):
     raw_ident = identifier.strip()
-    form_ctx = {"identifier": raw_ident}
+    form_ctx = {"identifier": raw_ident, "step": "verify"}
 
     if not verify_csrf_token(request, csrf_token):
         return render(
@@ -332,16 +428,16 @@ def forgot_password_submit(
     settings = get_settings()
     db = get_db()
     client_ip = get_client_ip(request)
-    lock_key = f"rec:{client_ip}:{raw_ident.lower()}"
+    lock_key = f"otp:{client_ip}:{raw_ident.lower()}"
     window_seconds = settings.login_lockout_minutes * 60
 
-    if is_locked_out(db, "recovery_fail", lock_key, max_attempts=settings.login_max_attempts):
+    if is_locked_out(db, "otp_verify_fail", lock_key, max_attempts=settings.login_max_attempts):
         return render(
             request,
             "auth_forgot.html",
             {
                 **form_ctx,
-                "error": f"Too many invalid recovery attempts. Please wait {settings.login_lockout_minutes} minutes.",
+                "error": f"Too many invalid OTP attempts. Please wait {settings.login_lockout_minutes} minutes.",
             },
             status_code=429,
         )
@@ -362,59 +458,104 @@ def forgot_password_submit(
             status_code=400,
         )
 
-    user = find_user_by_identifier(db, raw_ident)
-    stored_hash = (user or {}).get("recovery_code_hash", "")
-    if not user or not stored_hash or not verify_recovery_code(recovery_code, stored_hash):
-        record_rate_limit_hit(db, "recovery_fail", lock_key, window_seconds)
+    if len(normalize_otp(otp_code)) != 6:
+        record_rate_limit_hit(db, "otp_verify_fail", lock_key, window_seconds)
         return render(
             request,
             "auth_forgot.html",
-            {**form_ctx, "error": "Invalid email/mobile number or recovery code."},
+            {**form_ctx, "error": "Enter the 6-digit OTP sent to your email."},
             status_code=400,
         )
 
-    clear_rate_limit(db, "recovery_fail", lock_key)
+    user = find_user_by_identifier(db, raw_ident)
+    if not user:
+        record_rate_limit_hit(db, "otp_verify_fail", lock_key, window_seconds)
+        return render(
+            request,
+            "auth_forgot.html",
+            {**form_ctx, "error": "Invalid or expired OTP code."},
+            status_code=400,
+        )
 
-    # Atomically consume old recovery code, rotate a fresh one, update password, invalidate old sessions
-    new_recovery_code = generate_recovery_code()
+    otp_id = f"reset:{user['_id']}"
+    otp_doc = db.otp_codes.find_one({"_id": otp_id})
     now = datetime.now(timezone.utc)
-    updated = db.users.find_one_and_update(
-        {"_id": user["_id"], "recovery_code_hash": stored_hash},
+    if not otp_doc:
+        record_rate_limit_hit(db, "otp_verify_fail", lock_key, window_seconds)
+        return render(
+            request,
+            "auth_forgot.html",
+            {**form_ctx, "error": "Invalid or expired OTP code. Please request a new one."},
+            status_code=400,
+        )
+
+    expires_at = otp_doc.get("expires_at")
+    if expires_at is not None and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if not expires_at or now > expires_at:
+        db.otp_codes.delete_one({"_id": otp_id})
+        return render(
+            request,
+            "auth_forgot.html",
+            {**form_ctx, "error": "That OTP code has expired. Please request a new one."},
+            status_code=400,
+        )
+
+    attempts = int(otp_doc.get("attempts", 0))
+    max_attempts = int(otp_doc.get("max_attempts", settings.otp_max_attempts))
+    if attempts >= max_attempts:
+        db.otp_codes.delete_one({"_id": otp_id})
+        return render(
+            request,
+            "auth_forgot.html",
+            {**form_ctx, "error": "Too many wrong OTP attempts. Please request a new OTP."},
+            status_code=400,
+        )
+
+    if not verify_otp(otp_code, otp_doc.get("otp_hash", "")):
+        new_attempts = attempts + 1
+        record_rate_limit_hit(db, "otp_verify_fail", lock_key, window_seconds)
+        if new_attempts >= max_attempts:
+            db.otp_codes.delete_one({"_id": otp_id})
+            return render(
+                request,
+                "auth_forgot.html",
+                {**form_ctx, "error": "Too many wrong OTP attempts. Please request a new OTP."},
+                status_code=400,
+            )
+        db.otp_codes.update_one({"_id": otp_id}, {"$set": {"attempts": new_attempts}})
+        return render(
+            request,
+            "auth_forgot.html",
+            {**form_ctx, "error": "Invalid OTP code. Please check your email and try again."},
+            status_code=400,
+        )
+
+    # Atomically consume OTP so it can never be reused
+    consumed = db.otp_codes.find_one_and_delete({"_id": otp_id, "otp_hash": otp_doc.get("otp_hash", "")})
+    if not consumed:
+        return render(
+            request,
+            "auth_forgot.html",
+            {**form_ctx, "error": "That OTP code has already been used."},
+            status_code=400,
+        )
+
+    clear_rate_limit(db, "otp_verify_fail", lock_key)
+    db.users.update_one(
+        {"_id": user["_id"]},
         {
             "$set": {
                 "password_hash": hash_password(new_password),
-                "recovery_code_hash": hash_recovery_code(new_recovery_code),
                 "keep_signed_in": False,
                 "updated_at": now,
             },
+            "$unset": {"recovery_code_hash": ""},
             "$inc": {"session_version": 1},
         },
-        return_document=ReturnDocument.AFTER,
     )
-    if not updated:
-        return render(
-            request,
-            "auth_forgot.html",
-            {**form_ctx, "error": "This recovery code has already been used."},
-            status_code=400,
-        )
 
-    response = render(
-        request,
-        "auth_recovery_show.html",
-        {
-            "recovery_code": new_recovery_code,
-            "heading": "Password reset — save your new recovery code",
-            "subheading": (
-                "Your previous recovery code has been invalidated. Save this new one-time code somewhere safe, "
-                "then sign in with your new password."
-            ),
-            "needs_email_reminder": False,
-            "next_url": "/login?info=password_updated",
-            "next_label": "Go to Sign in",
-            "signed_in": False,
-        },
-    )
+    response = RedirectResponse("/login?info=password_updated", status_code=303)
     clear_session_cookie(response)
     return response
 

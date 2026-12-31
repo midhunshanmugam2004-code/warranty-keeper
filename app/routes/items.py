@@ -1,27 +1,29 @@
 import re
+import tempfile
 from datetime import date, datetime, timezone
+from pathlib import Path
 from urllib.parse import quote
 
 from bson import ObjectId
 from bson.errors import InvalidId
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.responses import RedirectResponse, Response
 from pymongo import ASCENDING
 
 from app.bill_reader import extract_bill_info, months_between
 from app.config import get_settings
 from app.db import get_db
-from app.pdf_share import build_share_pdf
 from app.security import resolve_info_message, verify_csrf_token
 from app.settings_store import get_effective_settings
 from app.utils import (
     UploadValidationError,
     add_months,
     compute_days_left,
-    delete_bill_file,
-    resolve_bill_path,
-    validate_and_save_bill,
+    delete_bill_storage,
+    get_bill_bytes,
+    save_bill_in_db,
+    validate_bill_upload,
 )
 from app.web import get_current_user, render
 
@@ -41,39 +43,61 @@ def _parse_object_id(raw_id: str) -> ObjectId | None:
         return None
 
 
-def _decorate_item(doc: dict, today: date | None = None) -> dict:
-    days_left = compute_days_left(doc["expiry_date"], today=today)
+def _decorate_item(doc: dict, today: date | None = None, reminder_days: list[int] | None = None) -> dict:
+    ref_today = today if today is not None else date.today()
+    days_left = compute_days_left(doc["expiry_date"], today=ref_today)
     if days_left < 0:
         status = "expired"
         status_label = f"Expired {abs(days_left)}d ago"
+        stub_num = str(abs(days_left))
+        stub_unit = "DAYS AGO"
     elif days_left == 0:
         status = "expiring"
         status_label = "Expires today"
-    elif days_left <= 7:
-        status = "expiring"
-        status_label = f"{days_left} day{'s' if days_left != 1 else ''} left"
+        stub_num = "0"
+        stub_unit = "TODAY"
     elif days_left <= 30:
         status = "expiring"
-        status_label = f"{days_left} days left"
+        status_label = f"{days_left} day{'s' if days_left != 1 else ''} left"
+        stub_num = str(days_left)
+        stub_unit = "DAY LEFT" if days_left == 1 else "DAYS LEFT"
     else:
         status = "active"
         status_label = f"{days_left} days left"
+        stub_num = str(days_left)
+        stub_unit = "DAYS LEFT"
+
+    # Visual remaining warranty percentage (0..100) for card progress bar
+    try:
+        p_dt = date.fromisoformat(doc["purchase_date"])
+        e_dt = date.fromisoformat(doc["expiry_date"])
+        total_days = max(1, (e_dt - p_dt).days)
+        life_pct = max(0, min(100, round((days_left / total_days) * 100)))
+    except Exception:
+        life_pct = 0 if days_left <= 0 else 100
 
     source_key = doc.get("date_source", "manual")
     source_label, source_badge = _DATE_SOURCE_LABELS.get(source_key, ("Manual entry", "muted"))
 
     notifications_map = doc.get("notifications") or {}
     email_map = notifications_map.get("email") or {}
-    desktop_map = notifications_map.get("desktop") or {}
     reminders_map = doc.get("reminders") or {}
+
+    windows = sorted(set(reminder_days or [30, 7]), reverse=True)
+    email_reminder_statuses = []
+    for w in windows:
+        key = str(w)
+        fallback = "sent" if (w == 7 and doc.get("reminder_sent")) else "pending"
+        st = (email_map.get(key) or reminders_map.get(key) or {}).get("status", fallback)
+        email_reminder_statuses.append({"days": w, "status": st})
 
     email_30_status = (email_map.get("30") or reminders_map.get("30") or {}).get("status", "pending")
     email_7_status = (email_map.get("7") or reminders_map.get("7") or {}).get(
         "status", "sent" if doc.get("reminder_sent") else "pending"
     )
-    desktop_30_status = (desktop_map.get("30") or {}).get("status", "pending")
-    desktop_7_status = (desktop_map.get("7") or {}).get("status", "pending")
 
+    has_bill = bool(doc.get("stored_filename"))
+    file_size = int(doc.get("file_size") or 0)
     return {
         "id": str(doc["_id"]),
         "name": doc["name"],
@@ -82,17 +106,20 @@ def _decorate_item(doc: dict, today: date | None = None) -> dict:
         "warranty_months": doc["warranty_months"],
         "expiry_date": doc["expiry_date"],
         "days_left": days_left,
+        "life_pct": life_pct,
+        "stub_num": stub_num,
+        "stub_unit": stub_unit,
         "status": status,
         "status_label": status_label,
-        "original_filename": doc.get("original_filename", "bill"),
-        "content_type": doc.get("content_type", "application/octet-stream"),
-        "file_size_kb": max(1, round(doc.get("file_size", 0) / 1024)),
+        "has_bill": has_bill,
+        "original_filename": doc.get("original_filename") or ("bill" if has_bill else ""),
+        "content_type": doc.get("content_type", ""),
+        "file_size_kb": max(1, round(file_size / 1024)) if has_bill else 0,
         "reminder_sent": bool(doc.get("reminder_sent", False)),
         "reminder_sent_at": doc.get("reminder_sent_at"),
         "email_30_status": email_30_status,
         "email_7_status": email_7_status,
-        "desktop_30_status": desktop_30_status,
-        "desktop_7_status": desktop_7_status,
+        "email_reminder_statuses": email_reminder_statuses,
         "date_source": source_key,
         "date_source_label": source_label,
         "date_source_badge": source_badge,
@@ -107,28 +134,42 @@ def _decorate_item(doc: dict, today: date | None = None) -> dict:
 @router.get("/")
 def dashboard(request: Request, info: str = ""):
     user = get_current_user(request)
+    db = get_db()
     if not user:
+        if db.users.count_documents({}, limit=1) == 0:
+            return RedirectResponse("/signup", status_code=303)
         return RedirectResponse("/login", status_code=303)
 
-    db = get_db()
+    effective = get_effective_settings(db, user=user)
     cursor = (
         db.items.find({"user_id": user["_id"]})
         .sort([("expiry_date", ASCENDING), ("name", ASCENDING)])
     )
     today = date.today()
-    items = [_decorate_item(doc, today=today) for doc in cursor]
+    items = [_decorate_item(doc, today=today, reminder_days=effective["reminder_days_list"]) for doc in cursor]
+    total_count = len(items)
     expiring_soon = sum(1 for item in items if 0 <= item["days_left"] <= 30)
     expired_count = sum(1 for item in items if item["days_left"] < 0)
-    effective = get_effective_settings(db, user=user)
+    active_count = max(0, total_count - expiring_soon - expired_count)
+    if total_count > 0:
+        pct_active = round((active_count / total_count) * 100)
+        pct_expiring = round((expiring_soon / total_count) * 100)
+        pct_expired = max(0, 100 - pct_active - pct_expiring)
+    else:
+        pct_active = pct_expiring = pct_expired = 0
 
     return render(
         request,
         "dashboard.html",
         {
             "items": items,
-            "total_count": len(items),
+            "total_count": total_count,
+            "active_count": active_count,
             "expiring_soon": expiring_soon,
             "expired_count": expired_count,
+            "pct_active": pct_active,
+            "pct_expiring": pct_expiring,
+            "pct_expired": pct_expired,
             "reminder_days_str": effective["reminder_days_str"],
             "smtp_configured": effective["smtp_configured"],
             "email_enabled": effective["email_enabled"],
@@ -162,7 +203,8 @@ async def create_item(
     warranty_months: str = Form(""),
     expiry_date: str = Form(""),
     notes: str = Form(""),
-    bill: UploadFile = File(...),
+    no_file: str = Form(""),
+    bill: UploadFile | None = File(None),
     csrf_token: str = Form(""),
 ):
     user = get_current_user(request)
@@ -171,12 +213,14 @@ async def create_item(
 
     settings = get_settings()
     clean_notes = notes.strip()[:2000]
+    skip_file = no_file.lower() in ("1", "true", "on", "yes")
     form_ctx = {
         "name": name,
         "purchase_date": purchase_date,
         "warranty_months": warranty_months,
         "expiry_date": expiry_date,
         "notes": clean_notes,
+        "no_file": skip_file,
         "max_upload_mb": settings.max_upload_mb,
         "today_iso": date.today().isoformat(),
     }
@@ -237,28 +281,49 @@ async def create_item(
                 status_code=400,
             )
 
-    try:
-        saved = await validate_and_save_bill(bill)
-    except UploadValidationError as exc:
+    has_upload = (not skip_file) and bool(bill and (bill.filename or "").strip())
+    if not skip_file and not has_upload:
         return render(
             request,
             "item_new.html",
-            {**form_ctx, "error": str(exc)},
+            {
+                **form_ctx,
+                "error": "Please attach a bill file, or tick \"I don't have a file\" to enter the purchase and expiry dates manually.",
+            },
             status_code=400,
         )
 
-    saved_path = resolve_bill_path(saved["stored_filename"])
-    bill_info = (
-        await run_in_threadpool(extract_bill_info, saved_path, saved["content_type"])
-        if saved_path
-        else {
-            "purchase_date": None,
-            "expiry_date": None,
-            "warranty_months": None,
-            "text_found": False,
-            "method": "none",
-        }
-    )
+    saved: dict | None = None
+    raw_bytes: bytes | None = None
+    bill_info: dict = {
+        "purchase_date": None,
+        "expiry_date": None,
+        "warranty_months": None,
+        "text_found": False,
+        "method": "none",
+    }
+
+    if has_upload and bill is not None:
+        try:
+            saved, raw_bytes = await validate_bill_upload(bill)
+        except UploadValidationError as exc:
+            return render(
+                request,
+                "item_new.html",
+                {**form_ctx, "error": str(exc)},
+                status_code=400,
+            )
+
+        suffix = Path(saved["stored_filename"]).suffix
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+                tmp.write(raw_bytes)
+                tmp_path = Path(tmp.name)
+            bill_info = await run_in_threadpool(extract_bill_info, tmp_path, saved["content_type"])
+        finally:
+            if tmp_path and tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
 
     bill_purchase: date | None = bill_info["purchase_date"]
     bill_expiry: date | None = bill_info["expiry_date"]
@@ -285,7 +350,6 @@ async def create_item(
         )
 
     if mismatches:
-        delete_bill_file(saved["stored_filename"])
         suggested_purchase = bill_purchase or manual_purchase
         suggested_expiry = bill_expiry or effective_manual_expiry
         suggested_months = bill_months
@@ -320,12 +384,19 @@ async def create_item(
         final_months = months_between(final_purchase, final_expiry)
 
     if not final_purchase or not final_expiry:
-        delete_bill_file(saved["stored_filename"])
         missing = []
         if not final_purchase:
             missing.append("purchase date")
         if not final_expiry:
             missing.append("warranty expiry date (or warranty months)")
+        msg = (
+            f"Please enter {', '.join(missing)} (or upload a bill so Warranty Keeper can read them automatically)."
+            if not has_upload
+            else (
+                f"Could not read {', '.join(missing)} from the bill. "
+                "Please enter the missing field(s), re-attach the bill, and click Save Warranty."
+            )
+        )
         return render(
             request,
             "item_new.html",
@@ -334,16 +405,12 @@ async def create_item(
                 "purchase_date": final_purchase.isoformat() if final_purchase else purchase_date,
                 "expiry_date": final_expiry.isoformat() if final_expiry else expiry_date,
                 "warranty_months": str(final_months) if final_months else warranty_months,
-                "error": (
-                    f"Could not read {', '.join(missing)} from the bill. "
-                    "Please enter the missing field(s), re-attach the bill, and click Save Warranty."
-                ),
+                "error": msg,
             },
             status_code=400,
         )
 
     if final_expiry < final_purchase:
-        delete_bill_file(saved["stored_filename"])
         return render(
             request,
             "item_new.html",
@@ -370,6 +437,9 @@ async def create_item(
         date_source = "manual"
         bill_verified = False
 
+    db = get_db()
+    if saved is not None and raw_bytes is not None:
+        save_bill_in_db(db, user["_id"], saved, raw_bytes)
     now = datetime.now(timezone.utc)
     doc = {
         "user_id": user["_id"],
@@ -378,10 +448,11 @@ async def create_item(
         "purchase_date": final_purchase.isoformat(),
         "warranty_months": final_months,
         "expiry_date": final_expiry.isoformat(),
-        "stored_filename": saved["stored_filename"],
-        "original_filename": saved["original_filename"],
-        "content_type": saved["content_type"],
-        "file_size": saved["file_size"],
+        "stored_filename": saved["stored_filename"] if saved else "",
+        "original_filename": saved["original_filename"] if saved else "",
+        "content_type": saved["content_type"] if saved else "",
+        "file_size": saved["file_size"] if saved else 0,
+        "storage": "mongodb" if saved else "none",
         "reminder_sent": False,
         "reminder_status": "pending",
         "reminder_sent_at": None,
@@ -393,12 +464,15 @@ async def create_item(
         "created_at": now,
     }
     try:
-        result = get_db().items.insert_one(doc)
+        result = db.items.insert_one(doc)
     except Exception:
-        delete_bill_file(saved["stored_filename"])
+        if saved is not None:
+            delete_bill_storage(db, doc)
         raise
 
-    if date_source == "bill":
+    if not saved:
+        info_key = "item_saved_no_bill"
+    elif date_source == "bill":
         info_key = "item_saved_bill"
     elif date_source == "matched":
         info_key = "item_saved_matched"
@@ -432,7 +506,8 @@ def view_item(request: Request, item_id: str, info: str = ""):
             status_code=404,
         )
 
-    item = _decorate_item(doc)
+    effective = get_effective_settings(get_db(), user=user)
+    item = _decorate_item(doc, reminder_days=effective["reminder_days_list"])
     return render(
         request,
         "item_detail.html",
@@ -470,18 +545,18 @@ def serve_bill(request: Request, item_id: str):
             status_code=404,
         )
 
-    path = resolve_bill_path(doc.get("stored_filename", ""))
-    if not path or not path.is_file():
+    bill_bytes = get_bill_bytes(get_db(), doc)
+    if bill_bytes is None:
         return render(
             request,
             "error.html",
-            {"status_code": 404, "message": "Bill file is missing on disk."},
+            {"status_code": 404, "message": "No bill attached for this item." if not doc.get("stored_filename") else "Bill file is missing in storage."},
             status_code=404,
         )
 
     safe_name = quote(doc.get("original_filename", "bill"))
-    return FileResponse(
-        path=str(path),
+    return Response(
+        content=bill_bytes,
         media_type=doc.get("content_type", "application/octet-stream"),
         headers={
             "Content-Disposition": f"inline; filename*=UTF-8''{safe_name}",
@@ -513,7 +588,8 @@ def delete_item(request: Request, item_id: str, csrf_token: str = Form("")):
             status_code=404,
         )
 
-    doc = get_db().items.find_one_and_delete({"_id": oid, "user_id": user["_id"]})
+    db = get_db()
+    doc = db.items.find_one_and_delete({"_id": oid, "user_id": user["_id"]})
     if not doc:
         return render(
             request,
@@ -522,7 +598,7 @@ def delete_item(request: Request, item_id: str, csrf_token: str = Form("")):
             status_code=404,
         )
 
-    delete_bill_file(doc.get("stored_filename", ""))
+    delete_bill_storage(db, doc)
     return RedirectResponse("/?info=item_deleted", status_code=303)
 
 
@@ -563,44 +639,3 @@ def update_item_notes(
             status_code=404,
         )
     return RedirectResponse(f"/items/{item_id}?info=notes_saved", status_code=303)
-
-
-@router.get("/items/{item_id}/share.pdf")
-def share_item_pdf(request: Request, item_id: str, include_notes: str = "0"):
-    user = get_current_user(request)
-    if not user:
-        return RedirectResponse("/login", status_code=303)
-
-    oid = _parse_object_id(item_id)
-    if not oid:
-        return render(
-            request,
-            "error.html",
-            {"status_code": 404, "message": "Warranty item not found."},
-            status_code=404,
-        )
-
-    doc = get_db().items.find_one({"_id": oid, "user_id": user["_id"]})
-    if not doc:
-        return render(
-            request,
-            "error.html",
-            {"status_code": 404, "message": "Warranty item not found."},
-            status_code=404,
-        )
-
-    with_notes = include_notes.lower() in ("1", "true", "on", "yes")
-    bill_path = resolve_bill_path(doc.get("stored_filename", ""))
-    pdf_bytes = build_share_pdf(doc, bill_path, include_notes=with_notes)
-
-    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", doc.get("name", "warranty")).strip("_")[:60] or "warranty"
-    filename = f"{slug}_warranty.pdf"
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f"attachment; filename=\"{filename}\"; filename*=UTF-8''{quote(filename)}",
-            "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "private, no-store",
-        },
-    )

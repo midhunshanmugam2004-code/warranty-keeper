@@ -4,6 +4,7 @@ import uuid
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from bson.binary import Binary
 from fastapi import UploadFile
 
 from app.config import get_settings
@@ -65,8 +66,8 @@ def sanitize_display_filename(filename: str | None, fallback_ext: str) -> str:
     return cleaned[:120] or f"bill{fallback_ext}"
 
 
-async def validate_and_save_bill(upload: UploadFile) -> dict:
-    """Validate bill extension, size (<= MAX_UPLOAD_MB), and file signature; save with random name."""
+async def validate_bill_upload(upload: UploadFile) -> tuple[dict, bytes]:
+    """Validate bill extension, size (<= MAX_UPLOAD_MB), and magic bytes; return (metadata, raw_bytes)."""
     settings = get_settings()
     orig_name = Path(upload.filename or "").name
     ext_key = Path(orig_name).suffix.lower()
@@ -87,20 +88,52 @@ async def validate_and_save_bill(upload: UploadFile) -> dict:
             "File contents do not match its extension. Please upload a real JPG, PNG, or PDF."
         )
 
-    upload_dir = Path(settings.upload_dir).resolve()
-    upload_dir.mkdir(parents=True, exist_ok=True)
     stored_filename = f"{uuid.uuid4().hex}{canonical_ext}"
-    dest = (upload_dir / stored_filename).resolve()
-    if dest.parent != upload_dir:
-        raise UploadValidationError("Invalid upload path.")
-
-    dest.write_bytes(data)
-    return {
+    meta = {
         "stored_filename": stored_filename,
         "original_filename": sanitize_display_filename(orig_name, canonical_ext),
         "content_type": CONTENT_TYPES[canonical_ext],
         "file_size": len(data),
     }
+    return meta, data
+
+
+def save_bill_in_db(db, user_id, bill_meta: dict, data: bytes) -> None:
+    """Store validated bill bytes directly in MongoDB (bill_files collection, <= 5 MB)."""
+    db.bill_files.insert_one(
+        {
+            "_id": bill_meta["stored_filename"],
+            "user_id": user_id,
+            "original_filename": bill_meta["original_filename"],
+            "content_type": bill_meta["content_type"],
+            "file_size": bill_meta["file_size"],
+            "data": Binary(data),
+            "created_at": datetime.now(timezone.utc),
+        }
+    )
+
+
+def get_bill_bytes(db, item_doc: dict) -> bytes | None:
+    """Read bill bytes from MongoDB (with fallback to legacy /data/uploads files)."""
+    stored = item_doc.get("stored_filename", "")
+    if not stored:
+        return None
+    blob_doc = db.bill_files.find_one({"_id": stored, "user_id": item_doc.get("user_id")})
+    if blob_doc and blob_doc.get("data") is not None:
+        return bytes(blob_doc["data"])
+    path = resolve_bill_path(stored)
+    if path and path.is_file():
+        return path.read_bytes()
+    return None
+
+
+def delete_bill_storage(db, item_doc: dict) -> None:
+    """Delete bill bytes from MongoDB and clean up any legacy file on disk."""
+    stored = item_doc.get("stored_filename", "")
+    if not stored:
+        return
+    db.bill_files.delete_one({"_id": stored, "user_id": item_doc.get("user_id")})
+    delete_bill_file(stored)
 
 
 def resolve_bill_path(stored_filename: str) -> Path | None:

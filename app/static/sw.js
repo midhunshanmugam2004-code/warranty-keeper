@@ -1,7 +1,7 @@
-const CACHE_NAME = "warranty-keeper-static-v1";
+const CACHE_NAME = "warranty-keeper-static-v7";
 const STATIC_ASSETS = [
-  "/static/style.css?v=4",
-  "/static/app.js?v=2",
+  "/static/style.css?v=9",
+  "/static/app.js?v=4",
   "/static/icon-192.png",
   "/static/icon-512.png",
   "/static/icon.svg",

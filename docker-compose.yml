@@ -41,7 +41,6 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - bills_data:/data/uploads
-      - keyring_data:/data/keyring
     depends_on:
       mongodb:
         condition: service_healthy
@@ -71,8 +70,6 @@ services:
     read_only: true
     tmpfs:
       - /tmp
-    volumes:
-      - keyring_data:/data/keyring
     depends_on:
       mongodb:
         condition: service_healthy
@@ -84,7 +81,6 @@ services:
 volumes:
   mongo_data:
   bills_data:
-  keyring_data:
 
 networks:
   internal:

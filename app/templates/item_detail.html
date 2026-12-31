@@ -14,8 +14,13 @@
   </div>
   <div class="actions-row" style="flex-wrap: wrap;">
     <a href="/" class="btn">Back to list</a>
-    <a href="/items/{{ item.id }}/bill" class="btn" target="_blank" rel="noopener">Open bill</a>
-    <form method="post" action="/items/{{ item.id }}/delete" class="inline-form" data-confirm="Delete this item and its uploaded bill?">
+    {% if item.has_bill %}
+      <a href="/items/{{ item.id }}/bill" class="btn" target="_blank" rel="noopener">Open bill</a>
+    {% endif %}
+    <form method="post" action="/items/{{ item.id }}/delete" class="inline-form"
+          data-confirm-title="Delete warranty?"
+          data-confirm-ok="Delete"
+          data-confirm="Remove &ldquo;{{ item.name }}&rdquo;{% if item.has_bill %} and its stored bill{% endif %} permanently? This cannot be undone.">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit" class="btn btn-danger-soft">Delete</button>
     </form>
@@ -46,32 +51,23 @@
     <div class="detail-tile">
       <div class="detail-label">Email reminders</div>
       <div class="detail-value">
-        30d: {{ item.email_30_status|capitalize }} &middot; 7d: {{ item.email_7_status|capitalize }}
-      </div>
-    </div>
-    <div class="detail-tile">
-      <div class="detail-label">Desktop reminders</div>
-      <div class="detail-value">
-        30d: {{ item.desktop_30_status|capitalize }} &middot; 7d: {{ item.desktop_7_status|capitalize }}
+        <div class="pass-reminders">
+          {% for r in item.email_reminder_statuses %}
+            <span class="chip chip-{{ r.status }}">{{ r.days }}d: {{ r.status|capitalize }}</span>
+          {% endfor %}
+        </div>
       </div>
     </div>
     <div class="detail-tile">
       <div class="detail-label">Uploaded file</div>
-      <div class="detail-value">{{ item.original_filename }} ({{ item.file_size_kb }} KB)</div>
+      <div class="detail-value">
+        {% if item.has_bill %}
+          {{ item.original_filename }} ({{ item.file_size_kb }} KB)
+        {% else %}
+          No bill attached (dates only)
+        {% endif %}
+      </div>
     </div>
-  </div>
-
-  <!-- Share Warranty PDF (ready for Email or WhatsApp) -->
-  <div style="margin: 1.5rem 0; padding: 1rem 1.2rem; border: 1px solid #e2e8f0; border-radius: 12px; background: #f8fafc;">
-    <h2 style="margin-top: 0;">Share warranty PDF</h2>
-    <p class="subtitle" style="margin-bottom: 0.75rem;">Downloads a single PDF with item details, days left, and the bill — ready to send by email or WhatsApp. Notes are excluded unless you tick the box.</p>
-    <form method="get" action="/items/{{ item.id }}/share.pdf" class="actions-row" style="gap: 1rem; flex-wrap: wrap;">
-      <label style="display: flex; align-items: center; gap: 0.45rem; margin: 0; font-weight: 500;">
-        <input type="checkbox" name="include_notes" value="1" style="width: auto;">
-        Include notes
-      </label>
-      <button type="submit" class="btn btn-primary">Share PDF</button>
-    </form>
   </div>
 
   <!-- Notes editor -->
@@ -88,7 +84,11 @@
 
   <h2>Bill preview</h2>
   <div class="bill-preview">
-    {% if is_image %}
+    {% if not item.has_bill %}
+      <div class="empty-state">
+        <p class="muted-note">No bill file was uploaded for this warranty — tracking dates and email reminders only.</p>
+      </div>
+    {% elif is_image %}
       <img src="/items/{{ item.id }}/bill" alt="Bill for {{ item.name }}">
     {% elif is_pdf %}
       <iframe src="/items/{{ item.id }}/bill" title="Bill PDF for {{ item.name }}"></iframe>

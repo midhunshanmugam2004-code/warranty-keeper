@@ -26,26 +26,14 @@
             <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
           </svg>
         </span>
-        <span>Desktop &amp; email reminders 30 days and 7 days before expiry</span>
-      </li>
-      <li>
-        <span class="feature-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="18" cy="5" r="3"/>
-            <circle cx="6" cy="12" r="3"/>
-            <circle cx="18" cy="19" r="3"/>
-            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
-            <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
-          </svg>
-        </span>
-        <span>Share a single warranty PDF via email or WhatsApp</span>
+        <span>Automatic email reminders before expiry</span>
       </li>
     </ul>
   </aside>
 
   <section class="auth-main">
     <h1>Welcome back</h1>
-    <p class="subtitle">Sign in with your email address or mobile number.</p>
+    <p class="subtitle">Sign in with your email address.</p>
 
     {% if info %}
       <div class="alert alert-info">{{ info }}</div>
@@ -58,20 +46,20 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
       <div class="form-group">
-        <label for="identifier">Email or mobile number</label>
+        <label for="identifier">Email address</label>
         <div class="input-wrap">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
-            <circle cx="12" cy="7" r="4"/>
+            <rect x="2" y="4" width="20" height="16" rx="2"/>
+            <path d="m22 7-10 6L2 7"/>
           </svg>
-          <input id="identifier" name="identifier" type="text" value="{{ identifier or email or '' }}" placeholder="you@example.com or +91 9876543210" required autocomplete="username">
+          <input id="identifier" name="identifier" type="email" value="{{ identifier or email or '' }}" placeholder="you@example.com" required autocomplete="email">
         </div>
       </div>
 
       <div class="form-group">
         <div class="label-row">
           <label for="password">Password</label>
-          <a href="/forgot-password" class="forgot-link">Use recovery code</a>
+          <a href="/forgot-password" class="forgot-link">Forgot password?</a>
         </div>
         <div class="input-wrap">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -84,7 +72,7 @@
 
       <div class="form-group" style="display: flex; align-items: center; gap: 0.5rem;">
         <input id="keep_signed_in" name="keep_signed_in" type="checkbox" value="1" {% if keep_signed_in %}checked{% endif %} style="width: auto;">
-        <label for="keep_signed_in" style="margin: 0; font-weight: 500;">Keep me signed in <span class="optional">(enables tray reminders)</span></label>
+        <label for="keep_signed_in" style="margin: 0; font-weight: 500;">Keep me signed in <span class="optional">(30 days)</span></label>
       </div>
 
       <button type="submit" class="btn btn-primary btn-block" style="margin-top: 0.4rem;">Sign in</button>

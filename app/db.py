@@ -39,21 +39,15 @@ def ensure_indexes(db: Database | None = None) -> None:
         sparse=True,
         name="uniq_user_email",
     )
-    target.users.create_index(
-        [("phone_digits", ASCENDING)],
-        unique=True,
-        sparse=True,
-        name="uniq_user_phone",
-    )
-    target.users.create_index(
-        [("phone_local_10", ASCENDING)],
-        sparse=True,
-        name="idx_user_phone_local_10",
-    )
     target.rate_limits.create_index(
         [("expires_at", ASCENDING)],
         expireAfterSeconds=0,
         name="ttl_rate_limits_expiry",
+    )
+    target.otp_codes.create_index(
+        [("expires_at", ASCENDING)],
+        expireAfterSeconds=0,
+        name="ttl_otp_codes_expiry",
     )
     target.items.create_index(
         [("user_id", ASCENDING), ("expiry_date", ASCENDING)],
@@ -62,6 +56,10 @@ def ensure_indexes(db: Database | None = None) -> None:
     target.items.create_index(
         [("reminder_sent", ASCENDING), ("expiry_date", ASCENDING)],
         name="idx_items_reminder_due",
+    )
+    target.bill_files.create_index(
+        [("user_id", ASCENDING)],
+        name="idx_bill_files_user",
     )
 
 

@@ -1,9 +1,17 @@
 {% extends "base.html" %}
 {% block title %}Error {{ status_code }} &middot; Warranty Keeper{% endblock %}
 {% block content %}
-<div class="card auth-card" style="text-align: center;">
-  <h1>Error {{ status_code }}</h1>
+<div class="card error-card">
+  <div class="error-badge-icon" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+      <line x1="12" y1="9" x2="12" y2="13"/>
+      <line x1="12" y1="17" x2="12.01" y2="17"/>
+    </svg>
+  </div>
+  <span class="page-kicker">Error {{ status_code }}</span>
+  <h1>Something went wrong</h1>
   <p class="subtitle">{{ message }}</p>
-  <a href="/" class="btn btn-primary">Go home</a>
+  <a href="/" class="btn btn-primary">Back to My Warranties</a>
 </div>
 {% endblock %}

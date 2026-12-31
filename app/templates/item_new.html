@@ -11,7 +11,7 @@
     </span>
     <div>
       <h1 style="margin-bottom: 0.15rem;">Add a warranty</h1>
-      <p class="subtitle" style="margin: 0;">Attach your bill — dates are read automatically and strictly validated.</p>
+      <p class="subtitle" style="margin: 0;">Attach your bill, or tick <strong>I don't have a file</strong> to enter dates directly.</p>
     </div>
   </div>
 
@@ -43,8 +43,14 @@
       </div>
 
       <div class="form-group">
-        <label for="bill">Bill / Receipt file</label>
-        <div class="dropzone" id="bill-dropzone">
+        <div class="label-row" style="align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.4rem;">
+          <label for="bill" style="margin: 0;">Bill / Receipt file</label>
+          <label style="display: inline-flex; align-items: center; gap: 0.4rem; margin: 0; font-weight: 500; font-size: 0.9rem; cursor: pointer;">
+            <input id="no_file" name="no_file" type="checkbox" value="1" {% if no_file %}checked{% endif %} style="width: auto;">
+            I don't have a file
+          </label>
+        </div>
+        <div class="dropzone" id="bill-dropzone"{% if no_file %} hidden{% endif %}>
           <span class="dropzone-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
@@ -53,27 +59,28 @@
             </svg>
           </span>
           <span class="dropzone-title" id="bill-filename">Click to choose a bill file or drag it here</span>
-          <span class="dropzone-sub">JPG, PNG, or PDF &middot; Max {{ max_upload_mb }} MB &middot; Stored locally with a random filename</span>
-          <input id="bill" name="bill" type="file" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" required>
+          <span class="dropzone-sub">JPG, PNG, or PDF &middot; Max {{ max_upload_mb }} MB &middot; Stored securely inside MongoDB</span>
+          <input id="bill" name="bill" type="file" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"{% if not no_file %} required{% endif %}>
         </div>
+        <p class="hint" id="no-file-hint"{% if not no_file %} hidden{% endif %} style="margin-top: 0.35rem;">No bill will be uploaded — just enter the purchase date and warranty expiry date below.</p>
       </div>
     </div>
 
     <div class="form-section">
       <div class="form-section-title">
         <span class="step-badge">2</span>
-        <span>Dates <span class="optional">(optional — leave blank to read from the bill)</span></span>
+        <span>Dates <span class="optional" id="dates-subtitle">{% if no_file %}(required — enter purchase &amp; expiry dates){% else %}(optional — leave blank to read from the bill){% endif %}</span></span>
       </div>
 
       <div class="form-grid-2">
         <div class="form-group">
-          <label for="purchase_date">Purchase date <span class="optional">(optional)</span></label>
-          <input id="purchase_date" name="purchase_date" type="date" value="{{ purchase_date or '' }}">
+          <label for="purchase_date">Purchase date <span class="optional" id="purchase-opt">{% if not no_file %}(optional){% endif %}</span></label>
+          <input id="purchase_date" name="purchase_date" type="date" value="{{ purchase_date or '' }}"{% if no_file %} required{% endif %}>
         </div>
 
         <div class="form-group">
-          <label for="expiry_date">Warranty expiry date <span class="optional">(optional)</span></label>
-          <input id="expiry_date" name="expiry_date" type="date" value="{{ expiry_date or '' }}">
+          <label for="expiry_date">Warranty expiry date <span class="optional" id="expiry-opt">{% if not no_file %}(optional){% endif %}</span></label>
+          <input id="expiry_date" name="expiry_date" type="date" value="{{ expiry_date or '' }}"{% if no_file %} required{% endif %}>
         </div>
       </div>
 

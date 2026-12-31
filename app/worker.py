@@ -3,6 +3,7 @@ import logging
 import signal
 import threading
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from pymongo import ReturnDocument
 from pymongo.database import Database
@@ -10,7 +11,6 @@ from pymongo.errors import PyMongoError
 
 from app.config import get_settings, parse_reminder_days
 from app.db import close_db, ensure_indexes, get_db
-from app.desktop_notifier import send_desktop_notification
 from app.email_service import EmailSendError, send_warranty_reminder_email
 from app.settings_store import get_effective_settings
 from app.utils import compute_days_left
@@ -24,6 +24,15 @@ logger = logging.getLogger(__name__)
 STALE_CLAIM_MINUTES = 15
 
 
+def _today_for_tz(tz_name: str | None) -> date:
+    if tz_name:
+        try:
+            return datetime.now(ZoneInfo(tz_name)).date()
+        except Exception:
+            pass
+    return date.today()
+
+
 def _call_email_sender(sender, *, smtp_config: dict | None, reminder_window: int, **kwargs) -> None:
     sig = inspect.signature(sender)
     params = sig.parameters
@@ -35,54 +44,39 @@ def _call_email_sender(sender, *, smtp_config: dict | None, reminder_window: int
     sender(**kwargs)
 
 
-def _format_desktop_message(item_name: str, expiry_date: str, days_left: int, window: int) -> tuple[str, str]:
-    title = f"Warranty Keeper ({window}-day reminder)"
-    if days_left > 0:
-        body = f"{item_name} expires in {days_left} day{'s' if days_left != 1 else ''} ({expiry_date})."
-    elif days_left == 0:
-        body = f"{item_name} expires today ({expiry_date})."
-    else:
-        overdue = abs(days_left)
-        body = f"{item_name} expired {overdue} day{'s' if overdue != 1 else ''} ago ({expiry_date})."
-    return title, body
-
-
-def _is_channel_done(item: dict, channel: str, window: int) -> bool:
+def _is_email_done(item: dict, window: int) -> bool:
     notifications = item.get("notifications") or {}
-    state = ((notifications.get(channel) or {}).get(str(window)) or {}).get("status")
+    state = ((notifications.get("email") or {}).get(str(window)) or {}).get("status")
     if state in ("sent", "skipped"):
         return True
     # Backward compatibility with legacy fields
-    if channel == "email":
-        if window == 7 and item.get("reminder_sent"):
-            return True
-        legacy_reminders = item.get("reminders") or {}
-        if (legacy_reminders.get(str(window)) or {}).get("status") in ("sent", "skipped"):
-            return True
+    if window == 7 and item.get("reminder_sent"):
+        return True
+    legacy_reminders = item.get("reminders") or {}
+    if (legacy_reminders.get(str(window)) or {}).get("status") in ("sent", "skipped"):
+        return True
     return False
 
 
-def _run_channel_for_user(
+def _run_email_for_user(
     target_db: Database,
     user: dict,
     effective: dict,
-    channel: str,
     windows: list[int],
     ref_today: date,
     now_utc: datetime,
     stale_before: datetime,
     email_sender,
-    desktop_sender,
     summary: dict,
 ) -> None:
     prev_window: int | None = None
     for window in windows:
         cutoff_iso = (ref_today + timedelta(days=window)).isoformat()
-        status_field = f"notifications.{channel}.{window}.status"
-        claimed_field = f"notifications.{channel}.{window}.claimed_at"
-        sent_field = f"notifications.{channel}.{window}.sent_at"
-        err_field = f"notifications.{channel}.{window}.last_error"
-        attempt_field = f"notifications.{channel}.{window}.last_attempt_at"
+        status_field = f"notifications.email.{window}.status"
+        claimed_field = f"notifications.email.{window}.claimed_at"
+        sent_field = f"notifications.email.{window}.sent_at"
+        err_field = f"notifications.email.{window}.last_error"
+        attempt_field = f"notifications.email.{window}.last_attempt_at"
         larger_windows = [w for w in windows if w > window]
 
         attempted_ids = []
@@ -103,7 +97,7 @@ def _run_channel_for_user(
                     ]
                 },
             ]
-            if channel == "email" and window == 7:
+            if window == 7:
                 and_clauses.append({"reminder_sent": {"$ne": True}})
 
             query: dict = {"$and": and_clauses}
@@ -120,7 +114,7 @@ def _run_channel_for_user(
                 break
 
             attempted_ids.append(item["_id"])
-            if _is_channel_done(item, channel, window):
+            if _is_email_done(item, window):
                 target_db.items.update_one(
                     {"_id": item["_id"]},
                     {"$set": {status_field: "sent"}, "$unset": {claimed_field: ""}},
@@ -128,52 +122,47 @@ def _run_channel_for_user(
                 continue
 
             summary["checked"] += 1
-            summary[channel]["checked"] += 1
+            summary["email"]["checked"] += 1
             days_left = compute_days_left(item["expiry_date"], today=ref_today)
+
+            target_email = (effective.get("reminder_email") or "").strip()
+            if not target_email:
+                target_db.items.update_one(
+                    {"_id": item["_id"]},
+                    {
+                        "$set": {
+                            status_field: "failed",
+                            err_field: "No reminder email configured in Settings.",
+                            attempt_field: datetime.now(timezone.utc),
+                        },
+                        "$unset": {claimed_field: ""},
+                    },
+                )
+                summary["skipped"] += 1
+                summary["email"]["skipped"] += 1
+                continue
 
             ok = False
             err_msg: str | None = None
-            if channel == "email":
-                target_email = (effective.get("reminder_email") or "").strip()
-                if not target_email:
-                    # User signed up with mobile number and hasn't added a reminder email yet.
-                    target_db.items.update_one(
-                        {"_id": item["_id"]},
-                        {
-                            "$set": {
-                                status_field: "failed",
-                                err_field: "No reminder email configured in Settings.",
-                                attempt_field: datetime.now(timezone.utc),
-                            },
-                            "$unset": {claimed_field: ""},
-                        },
-                    )
-                    summary["skipped"] += 1
-                    summary["email"]["skipped"] += 1
-                    continue
-                try:
-                    _call_email_sender(
-                        email_sender,
-                        smtp_config=effective if email_sender is send_warranty_reminder_email else None,
-                        reminder_window=window,
-                        to_email=target_email,
-                        item_name=item["name"],
-                        expiry_date=item["expiry_date"],
-                        days_left=days_left,
-                        purchase_date=item["purchase_date"],
-                        warranty_months=item["warranty_months"],
-                    )
-                    ok = True
-                except EmailSendError as exc:
-                    err_msg = str(exc)
-            else:
-                title, body = _format_desktop_message(item["name"], item["expiry_date"], days_left, window)
-                ok, err_msg = desktop_sender(title, body)
+            try:
+                _call_email_sender(
+                    email_sender,
+                    smtp_config=effective if email_sender is send_warranty_reminder_email else None,
+                    reminder_window=window,
+                    to_email=target_email,
+                    item_name=item["name"],
+                    expiry_date=item["expiry_date"],
+                    days_left=days_left,
+                    purchase_date=item["purchase_date"],
+                    warranty_months=item["warranty_months"],
+                )
+                ok = True
+            except EmailSendError as exc:
+                err_msg = str(exc)
 
             if not ok:
                 logger.warning(
-                    "Pending retry for %s %d-day reminder on item %s: %s",
-                    channel,
+                    "Pending retry for email %d-day reminder on item %s: %s",
                     window,
                     item["_id"],
                     err_msg or "delivery failed",
@@ -183,7 +172,7 @@ def _run_channel_for_user(
                     err_field: err_msg or "delivery failed",
                     attempt_field: datetime.now(timezone.utc),
                 }
-                if channel == "email" and window == 7:
+                if window == 7:
                     fail_set["reminder_status"] = "failed"
                     fail_set["reminder_last_error"] = err_msg or "delivery failed"
                     fail_set["reminder_last_attempt_at"] = datetime.now(timezone.utc)
@@ -192,7 +181,7 @@ def _run_channel_for_user(
                     {"$set": fail_set, "$unset": {claimed_field: ""}},
                 )
                 summary["failed"] += 1
-                summary[channel]["failed"] += 1
+                summary["email"]["failed"] += 1
                 continue
 
             sent_now = datetime.now(timezone.utc)
@@ -200,24 +189,24 @@ def _run_channel_for_user(
                 status_field: "sent",
                 sent_field: sent_now,
             }
-            if channel == "email" and window == 7:
+            if window == 7:
                 done_set["reminder_sent"] = True
                 done_set["reminder_status"] = "sent"
                 done_set["reminder_sent_at"] = sent_now
 
-            # Skip larger unsent windows on this same channel (avoid double email/toast in one run)
-            channel_map = ((item.get("notifications") or {}).get(channel)) or {}
+            # Skip larger unsent windows (avoid sending 30d and 7d emails together in one run)
+            channel_map = ((item.get("notifications") or {}).get("email")) or {}
             for lw in larger_windows:
                 lw_state = (channel_map.get(str(lw)) or {}).get("status")
                 if lw_state not in ("sent", "skipped"):
-                    done_set[f"notifications.{channel}.{lw}.status"] = "skipped"
+                    done_set[f"notifications.email.{lw}.status"] = "skipped"
 
             target_db.items.update_one(
                 {"_id": item["_id"]},
                 {"$set": done_set, "$unset": {err_field: "", claimed_field: ""}},
             )
             summary["sent"] += 1
-            summary[channel]["sent"] += 1
+            summary["email"]["sent"] += 1
 
         prev_window = window
 
@@ -228,12 +217,9 @@ def run_reminder_job(
     days_before: int | None = None,
     days_list: list[int] | None = None,
     sender=send_warranty_reminder_email,
-    desktop_sender=send_desktop_notification,
-    only_keep_signed_in_for_desktop: bool = False,
     enable_email: bool = True,
-    enable_desktop: bool = True,
 ) -> dict:
-    """Send 30-day & 7-day reminders via email and desktop, tracked separately per item."""
+    """Send 30-day & 7-day email reminders to each user's login email."""
     target_db = db if db is not None else get_db()
     ref_today = today if today is not None else date.today()
     now_utc = datetime.now(timezone.utc)
@@ -245,11 +231,11 @@ def run_reminder_job(
         "failed": 0,
         "skipped": 0,
         "email": {"checked": 0, "sent": 0, "failed": 0, "skipped": 0},
-        "desktop": {"checked": 0, "sent": 0, "failed": 0, "skipped": 0},
     }
 
     for user in target_db.users.find({}):
         effective = get_effective_settings(target_db, user=user)
+        user_today = today if today is not None else _today_for_tz(effective.get("tz"))
         if days_list is not None:
             windows = parse_reminder_days(days_list)
         elif days_before is not None:
@@ -258,18 +244,9 @@ def run_reminder_job(
             windows = parse_reminder_days(effective["reminder_days_list"])
 
         if enable_email and effective["email_enabled"]:
-            _run_channel_for_user(
-                target_db, user, effective, "email", windows, ref_today, now_utc, stale_before,
-                sender, desktop_sender, summary,
-            )
-
-        desktop_allowed = enable_desktop and effective["desktop_enabled"]
-        if desktop_allowed and only_keep_signed_in_for_desktop:
-            desktop_allowed = bool(user.get("keep_signed_in", False))
-        if desktop_allowed:
-            _run_channel_for_user(
-                target_db, user, effective, "desktop", windows, ref_today, now_utc, stale_before,
-                sender, desktop_sender, summary,
+            _run_email_for_user(
+                target_db, user, effective, windows, user_today, now_utc, stale_before,
+                sender, summary,
             )
 
     logger.info("Reminder job complete (today=%s): %s", ref_today.isoformat(), summary)
@@ -292,12 +269,11 @@ def main() -> None:
         logger.warning("Could not ensure indexes on worker startup: %s", exc)
 
     poll_seconds = max(60, int(get_settings().reminder_poll_seconds))
-    logger.info("Warranty Keeper worker started (poll every %ds; email retries when offline).", poll_seconds)
+    logger.info("Warranty Keeper email worker started (poll every %ds; retries when offline).", poll_seconds)
 
     while not stop_event.is_set():
         try:
-            # Docker worker delivers email; desktop notifications are fired by the host tray app
-            run_reminder_job(enable_email=True, enable_desktop=False)
+            run_reminder_job(enable_email=True)
         except PyMongoError as exc:
             logger.error("Reminder run failed due to DB error: %s", exc)
         if stop_event.wait(timeout=poll_seconds):

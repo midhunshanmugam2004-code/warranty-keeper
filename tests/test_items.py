@@ -45,27 +45,115 @@ def test_upload_list_view_delete_and_random_filename(client, fake_db, sent_email
     assert doc["stored_filename"] != "my original receipt.png"
     assert doc["stored_filename"].endswith(".png")
     assert doc["expiry_date"] == "2027-01-15"
-    stored_path = Path(get_settings().upload_dir) / doc["stored_filename"]
-    assert stored_path.is_file()
+    assert doc["storage"] == "mongodb"
+    # Stored directly inside MongoDB bill_files collection, not in upload_dir
+    blob_doc = fake_db.bill_files.find_one({"_id": doc["stored_filename"], "user_id": doc["user_id"]})
+    assert blob_doc is not None
+    assert bytes(blob_doc["data"]) == FAKE_PNG
+    assert not (Path(get_settings().upload_dir) / doc["stored_filename"]).exists()
 
     # Dashboard shows item
     dash = client.get("/")
     assert "Laptop Charger" in dash.text
     assert "2027-01-15" in dash.text
 
-    # Bill endpoint serves file
+    # Bill endpoint serves file from MongoDB
     bill = client.get(f"/items/{item_id}/bill")
     assert bill.status_code == 200
     assert bill.headers["x-content-type-options"] == "nosniff"
     assert bill.content == FAKE_PNG
 
-    # Delete removes DB doc and file on disk
+    # Delete removes both items doc and bill_files blob from MongoDB
     detail = client.get(item_url)
     csrf = extract_csrf(detail.text)
     dresp = client.post(f"/items/{item_id}/delete", data={"csrf_token": csrf}, follow_redirects=False)
     assert dresp.status_code == 303
     assert fake_db.items.find_one({"name": "Laptop Charger"}) is None
-    assert not stored_path.exists()
+    assert fake_db.bill_files.find_one({"_id": doc["stored_filename"]}) is None
+
+
+def test_fresh_install_redirects_root_to_signup(client, fake_db, sent_emails):
+    assert fake_db.users.count_documents({}) == 0
+    r_empty = client.get("/", follow_redirects=False)
+    assert r_empty.status_code == 303
+    assert r_empty.headers["location"] == "/signup"
+
+    # Once a user exists, logged-out visitors go to /login
+    signup_and_verify(client, sent_emails, "first@example.com")
+    csrf = extract_csrf(client.get("/").text)
+    client.post("/logout", data={"csrf_token": csrf}, follow_redirects=False)
+    r_existing = client.get("/", follow_redirects=False)
+    assert r_existing.status_code == 303
+    assert r_existing.headers["location"] == "/login"
+
+
+def test_create_warranty_with_no_file_checkbox(client, fake_db, sent_emails):
+    signup_and_verify(client, sent_emails, "nobill@example.com")
+    new_page = client.get("/items/new")
+    assert "I don't have a file" in new_page.text
+    csrf = extract_csrf(new_page.text)
+
+    # Without a file AND without ticking "I don't have a file" -> rejected with 400
+    missing_both = client.post(
+        "/items/new",
+        data={
+            "name": "Missing File",
+            "purchase_date": "2026-02-01",
+            "expiry_date": "2027-02-01",
+            "csrf_token": csrf,
+        },
+    )
+    assert missing_both.status_code == 400
+    assert "don't have a file" in missing_both.text.lower()
+
+    # With no_file=1 -> saves cleanly with just name, purchase date, and expiry date
+    resp = client.post(
+        "/items/new",
+        data={
+            "name": "Office Chair",
+            "no_file": "1",
+            "purchase_date": "2026-02-01",
+            "expiry_date": "2027-02-01",
+            "warranty_months": "",
+            "notes": "Order #123",
+            "csrf_token": csrf,
+        },
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    item_url = resp.headers["location"].split("?")[0]
+    item_id = item_url.rsplit("/", 1)[-1]
+
+    doc = fake_db.items.find_one({"name": "Office Chair"})
+    assert doc is not None
+    assert doc["stored_filename"] == ""
+    assert doc["storage"] == "none"
+    assert doc["expiry_date"] == "2027-02-01"
+    assert doc["warranty_months"] == 12
+    assert fake_db.bill_files.count_documents({}) == 0
+
+    dash = client.get("/")
+    assert "Office Chair" in dash.text
+    assert "Dates only (no bill)" in dash.text
+
+    detail = client.get(item_url)
+    assert detail.status_code == 200
+    assert "No bill attached" in detail.text
+    assert client.get(f"/items/{item_id}/bill").status_code == 404
+    assert client.get(f"/items/{item_id}/share.pdf").status_code == 404
+
+    # Missing dates with no_file=1 must return 400
+    bad = client.post(
+        "/items/new",
+        data={"name": "Missing Dates", "no_file": "1", "purchase_date": "", "expiry_date": "", "csrf_token": csrf},
+    )
+    assert bad.status_code == 400
+
+    # Delete works cleanly
+    dcsrf = extract_csrf(detail.text)
+    dresp = client.post(f"/items/{item_id}/delete", data={"csrf_token": dcsrf}, follow_redirects=False)
+    assert dresp.status_code == 303
+    assert fake_db.items.find_one({"name": "Office Chair"}) is None
 
 
 def test_upload_rejects_bad_type_magic_and_size(client, sent_emails):

@@ -1,41 +1,36 @@
-from tests.conftest import extract_csrf, extract_recovery_code, signup_and_verify
+from tests.conftest import extract_csrf, signup_and_verify
 
 
-def test_signup_with_email_returns_recovery_code_and_argon2_hash(client, fake_db, sent_emails):
-    code = signup_and_verify(client, sent_emails, "alice@example.com", "SecretPass99!", name="Alice Smith")
-    assert len(code.replace("-", "")) == 16
+def test_signup_with_email_creates_argon2_hash_and_skips_recovery_code(client, fake_db, sent_emails):
+    signup_and_verify(client, sent_emails, "alice@example.com", "SecretPass99!", name="Alice Smith")
 
     user = fake_db.users.find_one({"email": "alice@example.com"})
     assert user is not None
     assert user["password_hash"].startswith("$argon2")
     assert "SecretPass99!" not in user["password_hash"]
-    # Recovery code must NEVER be stored in plaintext
-    assert user["recovery_code_hash"].startswith("$argon2")
-    assert code.replace("-", "") not in user["recovery_code_hash"]
-    # No OTP email sent
+    assert "recovery_code_hash" not in user
     assert sent_emails == []
 
 
-def test_signup_and_login_with_mobile_number_only(client, fake_db, sent_emails):
-    signup_and_verify(client, sent_emails, "+91 98765 43210", "MobilePass1!", name="Mobile One")
-    signup_and_verify(client, sent_emails, "+91 91234 56789", "MobilePass2!", name="Mobile Two")
-
-    # Multiple mobile-only users must coexist (sparse unique email index)
-    assert fake_db.users.count_documents({}) == 2
-    assert fake_db.users.find_one({"phone_local_10": "9876543210"}).get("email") is None
-
-    # Sign out and sign back in with 10-digit mobile number
-    csrf = extract_csrf(client.get("/").text)
-    client.post("/logout", data={"csrf_token": csrf}, follow_redirects=False)
-
-    lcsrf = extract_csrf(client.get("/login").text)
-    login = client.post(
-        "/login",
-        data={"identifier": "9876543210", "password": "MobilePass1!", "csrf_token": lcsrf},
-        follow_redirects=False,
+def test_signup_rejects_mobile_number_only(client, fake_db, sent_emails):
+    scsr = extract_csrf(client.get("/signup").text)
+    resp = client.post(
+        "/signup",
+        data={
+            "name": "Mobile User",
+            "identifier": "+91 98765 43210",
+            "password": "MobilePass1!",
+            "confirm_password": "MobilePass1!",
+            "csrf_token": scsr,
+        },
     )
-    assert login.status_code == 303
-    assert "wk_session" in login.cookies
+    assert resp.status_code == 400
+    assert fake_db.users.count_documents({}) == 0
+
+    login_page = client.get("/login")
+    assert "Use recovery code" not in login_page.text
+    assert "mobile number" not in login_page.text.lower()
+    assert "Forgot password?" in login_page.text
 
 
 def test_keep_me_signed_in_and_sign_out(client, fake_db, sent_emails):
@@ -72,32 +67,83 @@ def test_keep_me_signed_in_and_sign_out(client, fake_db, sent_emails):
     assert fake_db.users.find_one({"email": "keep@example.com"})["keep_signed_in"] is True
 
 
-def test_recovery_code_resets_password_and_rotates_code(client, fake_db, sent_emails):
-    old_code = signup_and_verify(client, sent_emails, "rec@example.com", "OldPass123!")
+def test_email_otp_resets_password_and_prevents_reuse(client, fake_db, sent_emails, monkeypatch):
+    from app.config import get_settings
+
+    signup_and_verify(client, sent_emails, "otp@example.com", "OldPass123!")
     csrf = extract_csrf(client.get("/").text)
     client.post("/logout", data={"csrf_token": csrf}, follow_redirects=False)
 
+    # Configure shared sender credentials for OTP test (email sending itself is mocked)
+    monkeypatch.setenv("SMTP_USER", "sender@example.com")
+    monkeypatch.setenv("SMTP_APP_PASSWORD", "env-app-password-1234")
+    get_settings.cache_clear()
+
+    sent_otps = []
+
+    def _capture_otp(to_email, otp_code, expire_minutes=10, purpose="password reset", smtp_config=None):
+        sent_otps.append((to_email, otp_code))
+
+    monkeypatch.setattr("app.routes.auth.send_otp_email", _capture_otp)
+
     fcsrf = extract_csrf(client.get("/forgot-password").text)
-    reset = client.post(
+    req = client.post(
         "/forgot-password",
+        data={"identifier": "otp@example.com", "csrf_token": fcsrf},
+    )
+    assert req.status_code == 200
+    assert len(sent_otps) == 1
+    to_email, otp_code = sent_otps[0]
+    assert to_email == "otp@example.com"
+    assert len(otp_code) == 6 and otp_code.isdigit()
+
+    # OTP MUST be hashed with Argon2 in MongoDB, NEVER stored plaintext
+    otp_doc = fake_db.otp_codes.find_one({"email": "otp@example.com"})
+    assert otp_doc is not None
+    assert otp_doc["otp_hash"].startswith("$argon2")
+    assert otp_code not in otp_doc["otp_hash"]
+
+    # Immediate resend blocked by cooldown
+    resend = client.post(
+        "/forgot-password",
+        data={"identifier": "otp@example.com", "csrf_token": fcsrf},
+    )
+    assert resend.status_code == 429
+
+    # Wrong OTP rejected
+    wrong = client.post(
+        "/forgot-password/verify",
         data={
-            "identifier": "rec@example.com",
-            "recovery_code": old_code.lower(),  # case/space-insensitive
+            "identifier": "otp@example.com",
+            "otp_code": "000000" if otp_code != "000000" else "111111",
             "new_password": "NewPass456!",
             "confirm_password": "NewPass456!",
             "csrf_token": fcsrf,
         },
     )
-    assert reset.status_code == 200
-    new_code = extract_recovery_code(reset.text)
-    assert new_code != old_code
+    assert wrong.status_code == 400
 
-    # Old recovery code must fail on reuse
-    reuse = client.post(
-        "/forgot-password",
+    # Correct OTP resets password and redirects to login
+    reset = client.post(
+        "/forgot-password/verify",
         data={
-            "identifier": "rec@example.com",
-            "recovery_code": old_code,
+            "identifier": "otp@example.com",
+            "otp_code": otp_code,
+            "new_password": "NewPass456!",
+            "confirm_password": "NewPass456!",
+            "csrf_token": fcsrf,
+        },
+        follow_redirects=False,
+    )
+    assert reset.status_code == 303
+    assert "/login?info=password_updated" in reset.headers["location"]
+
+    # OTP reuse must fail
+    reuse = client.post(
+        "/forgot-password/verify",
+        data={
+            "identifier": "otp@example.com",
+            "otp_code": otp_code,
             "new_password": "AnotherPass7!",
             "confirm_password": "AnotherPass7!",
             "csrf_token": fcsrf,
@@ -109,13 +155,14 @@ def test_recovery_code_resets_password_and_rotates_code(client, fake_db, sent_em
     lcsrf = extract_csrf(client.get("/login").text)
     assert client.post(
         "/login",
-        data={"identifier": "rec@example.com", "password": "OldPass123!", "csrf_token": lcsrf},
+        data={"identifier": "otp@example.com", "password": "OldPass123!", "csrf_token": lcsrf},
     ).status_code == 401
     assert client.post(
         "/login",
-        data={"identifier": "rec@example.com", "password": "NewPass456!", "csrf_token": lcsrf},
+        data={"identifier": "otp@example.com", "password": "NewPass456!", "csrf_token": lcsrf},
         follow_redirects=False,
     ).status_code == 303
+    get_settings.cache_clear()
 
 
 def test_duplicate_signup_and_bad_csrf(client, sent_emails):

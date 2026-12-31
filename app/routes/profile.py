@@ -14,7 +14,6 @@ from app.security import (
     create_session_cookie,
     hash_password,
     is_locked_out,
-    normalize_phone,
     record_rate_limit_hit,
     resolve_info_message,
     verify_csrf_token,
@@ -27,11 +26,7 @@ router = APIRouter()
 
 
 def _profile_context(user: dict, **extra) -> dict:
-    item_count = get_db().items.count_documents({"user_id": user["_id"]})
-    ctx = {
-        "user_profile": user,
-        "item_count": item_count,
-    }
+    ctx = {"user_profile": user}
     ctx.update(extra)
     return ctx
 
@@ -48,7 +43,6 @@ def profile_page(request: Request, info: str = ""):
 def update_profile_info(
     request: Request,
     name: str = Form(""),
-    phone: str = Form(""),
     csrf_token: str = Form(""),
 ):
     user = get_current_user(request)
@@ -72,62 +66,14 @@ def update_profile_info(
             status_code=400,
         )
 
-    raw_phone = phone.strip()
     now = datetime.now(timezone.utc)
-    db = get_db()
-    set_doc: dict = {"name": clean_name, "updated_at": now}
-    unset_doc: dict = {}
-
-    if raw_phone:
-        parsed_phone = normalize_phone(raw_phone)
-        if not parsed_phone:
-            return render(
-                request,
-                "profile.html",
-                _profile_context(user, error="Enter a valid mobile number (7 to 15 digits) or leave it blank."),
-                status_code=400,
-            )
-        phone_display, phone_digits = parsed_phone
-        existing_phone = db.users.find_one({"phone_digits": phone_digits, "_id": {"$ne": user["_id"]}})
-        if existing_phone:
-            return render(
-                request,
-                "profile.html",
-                _profile_context(user, error="That mobile number is already linked to another account."),
-                status_code=409,
-            )
-        set_doc["phone"] = phone_display
-        set_doc["phone_digits"] = phone_digits
-        if len(phone_digits) >= 10:
-            set_doc["phone_local_10"] = phone_digits[-10:]
-        else:
-            unset_doc["phone_local_10"] = ""
-    else:
-        if not user.get("email"):
-            return render(
-                request,
-                "profile.html",
-                _profile_context(user, error="Add an email address before removing your mobile number."),
-                status_code=400,
-            )
-        unset_doc["phone"] = ""
-        unset_doc["phone_digits"] = ""
-        unset_doc["phone_local_10"] = ""
-
-    update_op: dict = {"$set": set_doc}
-    if unset_doc:
-        update_op["$unset"] = unset_doc
-
-    try:
-        db.users.update_one({"_id": user["_id"]}, update_op)
-    except DuplicateKeyError:
-        return render(
-            request,
-            "profile.html",
-            _profile_context(user, error="That mobile number is already linked to another account."),
-            status_code=409,
-        )
-
+    get_db().users.update_one(
+        {"_id": user["_id"]},
+        {
+            "$set": {"name": clean_name, "updated_at": now},
+            "$unset": {"phone": "", "phone_digits": "", "phone_local_10": ""},
+        },
+    )
     return RedirectResponse("/profile?info=profile_updated", status_code=303)
 
 
@@ -201,6 +147,7 @@ def update_email(
             status_code=409,
         )
 
+    old_email = (user.get("email") or "").strip().lower()
     now = datetime.now(timezone.utc)
     try:
         updated_user = db.users.find_one_and_update(
@@ -218,6 +165,19 @@ def update_email(
             _profile_context(user, email_error="That email address is already registered to another account."),
             status_code=409,
         )
+
+    # Keep reminder_email synced if it was tracking the previous login email
+    db.user_settings.update_one(
+        {
+            "user_id": user["_id"],
+            "$or": [
+                {"reminder_email": {"$exists": False}},
+                {"reminder_email": ""},
+                {"reminder_email": old_email},
+            ],
+        },
+        {"$set": {"reminder_email": clean_new, "updated_at": now}},
+    )
 
     response = RedirectResponse("/profile?info=email_updated", status_code=303)
     new_sv = int((updated_user or user).get("session_version", 0))

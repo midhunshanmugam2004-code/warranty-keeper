@@ -1,11 +1,78 @@
 (function () {
+  // Custom animated confirmation modal (replaces native browser window.confirm)
+  var modal = document.getElementById("wk-confirm-modal");
+  var modalTitle = document.getElementById("wk-modal-title");
+  var modalMsg = document.getElementById("wk-modal-msg");
+  var modalCancel = document.getElementById("wk-modal-cancel");
+  var modalConfirm = document.getElementById("wk-modal-confirm");
+  var pendingForm = null;
+  var lastFocused = null;
+
+  function closeModal() {
+    if (!modal || modal.hidden) return;
+    modal.classList.add("is-closing");
+    setTimeout(function () {
+      modal.hidden = true;
+      modal.classList.remove("is-closing", "is-open");
+      if (lastFocused && typeof lastFocused.focus === "function") {
+        lastFocused.focus();
+      }
+      pendingForm = null;
+      lastFocused = null;
+    }, 180);
+  }
+
+  function openConfirmModal(form, title, msg, okLabel) {
+    if (!modal || !modalTitle || !modalMsg || !modalConfirm) {
+      if (window.confirm(msg)) {
+        form.dataset.confirmed = "1";
+        form.submit();
+      }
+      return;
+    }
+    pendingForm = form;
+    lastFocused = document.activeElement;
+    modalTitle.textContent = title || "Confirm action";
+    modalMsg.textContent = msg || "Are you sure you want to continue?";
+    modalConfirm.textContent = okLabel || "Confirm";
+    modal.hidden = false;
+    requestAnimationFrame(function () {
+      modal.classList.add("is-open");
+      if (modalCancel) modalCancel.focus();
+    });
+  }
+
+  if (modal && modalCancel && modalConfirm) {
+    modalCancel.addEventListener("click", closeModal);
+    modalConfirm.addEventListener("click", function () {
+      if (!pendingForm) return;
+      var formToSubmit = pendingForm;
+      formToSubmit.dataset.confirmed = "1";
+      closeModal();
+      formToSubmit.submit();
+    });
+    modal.addEventListener("click", function (event) {
+      if (event.target === modal) {
+        closeModal();
+      }
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && !modal.hidden) {
+        closeModal();
+      }
+    });
+  }
+
   var confirmForms = document.querySelectorAll("form[data-confirm]");
   confirmForms.forEach(function (form) {
     form.addEventListener("submit", function (event) {
+      if (form.dataset.confirmed === "1") return;
       var msg = form.getAttribute("data-confirm");
-      if (msg && !window.confirm(msg)) {
-        event.preventDefault();
-      }
+      if (!msg) return;
+      event.preventDefault();
+      var title = form.getAttribute("data-confirm-title") || "Confirm action";
+      var okLabel = form.getAttribute("data-confirm-ok") || "Confirm";
+      openConfirmModal(form, title, msg, okLabel);
     });
   });
 
@@ -24,6 +91,40 @@
         zone.classList.remove("has-file");
       }
     });
+  }
+
+  // Toggle bill upload when "I don't have a file" is checked
+  var noFileToggle = document.getElementById("no_file");
+  var noFileHint = document.getElementById("no-file-hint");
+  var purchaseInput = document.getElementById("purchase_date");
+  var expiryInput = document.getElementById("expiry_date");
+  var purchaseOpt = document.getElementById("purchase-opt");
+  var expiryOpt = document.getElementById("expiry-opt");
+  var datesSubtitle = document.getElementById("dates-subtitle");
+  if (noFileToggle && input && zone) {
+    var syncNoFile = function () {
+      var skip = noFileToggle.checked;
+      zone.hidden = skip;
+      if (noFileHint) noFileHint.hidden = !skip;
+      input.required = !skip;
+      input.disabled = skip;
+      if (skip) {
+        input.value = "";
+        if (label) label.textContent = "Click to choose a bill file or drag it here";
+        zone.classList.remove("has-file");
+      }
+      if (purchaseInput) purchaseInput.required = skip;
+      if (expiryInput) expiryInput.required = skip;
+      if (purchaseOpt) purchaseOpt.textContent = skip ? "" : "(optional)";
+      if (expiryOpt) expiryOpt.textContent = skip ? "" : "(optional)";
+      if (datesSubtitle) {
+        datesSubtitle.textContent = skip
+          ? "(required — enter purchase & expiry dates)"
+          : "(optional — leave blank to read from the bill)";
+      }
+    };
+    noFileToggle.addEventListener("change", syncNoFile);
+    syncNoFile();
   }
 
   // Copy one-time recovery code button

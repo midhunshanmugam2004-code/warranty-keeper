@@ -15,24 +15,22 @@ SESSION_COOKIE_NAME = "wk_session"
 CSRF_COOKIE_NAME = "wk_csrf"
 
 _password_hasher = PasswordHash.recommended()
-_PHONE_ALLOWED_RE = re.compile(r"^[+\d\s\-()]+$")
-_RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # No ambiguous 0/O/1/I
 
 INFO_MESSAGES: dict[str, str] = {
     "logged_out": "You have been signed out.",
     "password_updated": "Password updated successfully. Please sign in.",
+    "otp_sent": "If an account with an email address matches, a 6-digit OTP has been sent.",
     "password_changed": "Password changed successfully.",
     "profile_updated": "Profile updated successfully.",
     "email_updated": "Reminder & login email updated.",
-    "settings_saved": "Notification and email settings saved.",
+    "settings_saved": "Notification settings saved.",
     "test_email_sent": "Test email sent! Check your reminder email inbox.",
-    "test_desktop_sent": "Test desktop notification triggered.",
-    "smtp_reset": "Cleared saved SMTP overrides.",
     "item_deleted": "Item deleted.",
     "notes_saved": "Notes updated.",
     "item_saved_bill": "Item saved using purchase and expiry dates read from your bill.",
     "item_saved_matched": "Item saved — your dates matched the bill.",
     "item_saved_manual": "Item saved with manual dates (no readable dates found in bill).",
+    "item_saved_no_bill": "Item saved without a bill. Email reminders will still be sent before expiry.",
 }
 
 
@@ -40,22 +38,6 @@ def resolve_info_message(key: str | None) -> str:
     if not key:
         return ""
     return INFO_MESSAGES.get(key.strip(), "")
-
-
-def normalize_phone(raw_phone: str) -> tuple[str, str] | None:
-    """Validate and normalize a mobile number.
-
-    Returns (display_phone, digits_only) or None if invalid.
-    Accepts 7 to 15 digits (optionally with leading +, spaces, hyphens, parentheses).
-    """
-    cleaned = raw_phone.strip()
-    if not cleaned or not _PHONE_ALLOWED_RE.match(cleaned):
-        return None
-    digits = re.sub(r"\D", "", cleaned)
-    if not (7 <= len(digits) <= 15):
-        return None
-    display = f"+{digits}" if cleaned.startswith("+") else digits
-    return display, digits
 
 
 def hash_password(plain_password: str) -> str:
@@ -69,24 +51,23 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         return False
 
 
-def generate_recovery_code() -> str:
-    """Generate a one-time 16-character recovery code formatted as XXXX-XXXX-XXXX-XXXX."""
-    chars = [secrets.choice(_RECOVERY_ALPHABET) for _ in range(16)]
-    return "-".join("".join(chars[i : i + 4]) for i in range(0, 16, 4))
+def generate_otp() -> str:
+    """Generate a cryptographically secure 6-digit numeric OTP."""
+    return f"{secrets.randbelow(1_000_000):06d}"
 
 
-def normalize_recovery_code(raw_code: str) -> str:
-    """Normalize user input by uppercasing and stripping spaces/hyphens."""
-    return re.sub(r"[\s\-]", "", (raw_code or "")).upper()
+def normalize_otp(raw_otp: str) -> str:
+    """Keep digits only from user-entered OTP input."""
+    return re.sub(r"\D", "", raw_otp or "")
 
 
-def hash_recovery_code(raw_code: str) -> str:
-    return hash_password(normalize_recovery_code(raw_code))
+def hash_otp(raw_otp: str) -> str:
+    return hash_password(normalize_otp(raw_otp))
 
 
-def verify_recovery_code(raw_code: str, expected_hash: str) -> bool:
-    normalized = normalize_recovery_code(raw_code)
-    if len(normalized) != 16 or not expected_hash:
+def verify_otp(raw_otp: str, expected_hash: str) -> bool:
+    normalized = normalize_otp(raw_otp)
+    if len(normalized) != 6 or not expected_hash:
         return False
     return verify_password(normalized, expected_hash)
 

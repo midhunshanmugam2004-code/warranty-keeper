@@ -109,8 +109,9 @@ def test_upload_requires_matching_bill_dates(client, fake_db, sent_emails, monke
     assert "2027-01-02" in resp.text
     assert "override" not in resp.text.lower()
     assert fake_db.items.find_one({"name": "Phone"}) is None
-    # Temp file must be deleted on validation error
+    # No DB item, no MongoDB bill blob, and no leftover file on validation error
     assert list(Path(get_settings().upload_dir).iterdir()) == []
+    assert fake_db.bill_files.count_documents({}) == 0
 
     # Even if someone crafts override_bill_mismatch=1, it is ignored (strict match only)
     csrf2 = extract_csrf(resp.text)

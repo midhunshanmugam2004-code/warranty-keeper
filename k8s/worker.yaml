@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: warranty-keeper-worker
+  namespace: warranty-keeper
+  labels:
+    app.kubernetes.io/name: warranty-keeper-worker
+spec:
+  # Keep at 1 replica so scheduled email reminders run cleanly without contention
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: warranty-keeper-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: warranty-keeper-worker
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: worker
+          image: ghcr.io/midhunshanmugam2004-code/warranty-keeper:latest
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "app.worker"]
+          envFrom:
+            - configMapRef:
+                name: warranty-keeper-config
+            - secretRef:
+                name: warranty-keeper-secret
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}

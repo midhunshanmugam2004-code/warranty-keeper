@@ -74,7 +74,7 @@ def send_email(
     cfg = _resolve_smtp_config(smtp_config)
     if not cfg.get("smtp_configured"):
         raise EmailSendError(
-            "SMTP email is not configured yet. Open Settings to add your sender email and app password."
+            "Outgoing email is not configured on this computer yet. Set the sender email credentials in .env."
         )
 
     msg = build_email_message(to_email, subject, body_text, body_html, smtp_config=cfg)
@@ -141,6 +141,39 @@ def send_warranty_reminder_email(
         f"<tr><td style='padding: 6px 14px 6px 0; color: #64748b;'>Expiry date</td><td><strong>{_esc(expiry_date)}</strong></td></tr>"
         "</table>"
         "<p style='color: #64748b; font-size: 13px;'>Open Warranty Keeper on your device if you need to view, share, or download the bill.</p>"
+        "<p>Thanks,<br>Warranty Keeper</p>"
+        "</div></body></html>"
+    )
+    send_email(to_email, subject, body_text, body_html, smtp_config=smtp_config)
+
+
+def send_otp_email(
+    to_email: str,
+    otp_code: str,
+    expire_minutes: int = 10,
+    purpose: str = "password reset",
+    smtp_config: dict | None = None,
+) -> None:
+    subject = f"Warranty Keeper OTP code: {otp_code}"
+    body_text = (
+        f"Hi,\n\n"
+        f"Your one-time verification code (OTP) for Warranty Keeper {purpose} is:\n\n"
+        f"    {otp_code}\n\n"
+        f"This code expires in {expire_minutes} minutes. Do not share it with anyone.\n"
+        f"If you did not request this code, you can safely ignore this email.\n\n"
+        f"Thanks,\n"
+        f"Warranty Keeper\n"
+    )
+    body_html = (
+        "<!doctype html><html><body style='font-family: Arial, sans-serif; color: #1e293b; line-height: 1.5;'>"
+        "<div style='max-width: 480px; margin: 0 auto; padding: 16px;'>"
+        "<p>Hi,</p>"
+        f"<p>Your one-time verification code (OTP) for Warranty Keeper {_esc(purpose)} is:</p>"
+        f"<p style='font-size: 28px; font-weight: 700; letter-spacing: 0.18em; "
+        f"background: #f1f5f9; padding: 12px 18px; border-radius: 8px; text-align: center; margin: 16px 0;'>"
+        f"{_esc(otp_code)}</p>"
+        f"<p style='color: #64748b; font-size: 13px;'>This code expires in {_esc(expire_minutes)} minutes. "
+        "Do not share it with anyone. If you did not request this, you can safely ignore this email.</p>"
         "<p>Thanks,<br>Warranty Keeper</p>"
         "</div></body></html>"
     )
