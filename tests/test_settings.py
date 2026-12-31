@@ -16,7 +16,6 @@ def test_settings_stores_password_only_in_keyring_never_db(client, fake_db, fake
             "reminder_email": "alerts@example.com",
             "smtp_host": "smtp.gmail.com",
             "smtp_port": "587",
-            "smtp_user": "sender@gmail.com",
             "smtp_app_password": secret_pw,
             "smtp_from_name": "My Warranty App",
             "reminder_days_list": "30, 7",
@@ -37,10 +36,12 @@ def test_settings_stores_password_only_in_keyring_never_db(client, fake_db, fake
     assert "smtp_app_password" not in db_doc
     assert "smtp_app_password_enc" not in db_doc
     assert db_doc["reminder_email"] == "alerts@example.com"
+    assert db_doc["smtp_user"] == "alerts@example.com"
 
-    # Never echoed back in HTML
+    # Never echoed back in HTML and no separate Sender email field shown
     after = client.get("/settings")
     assert secret_pw not in after.text
+    assert "Sender email (SMTP user)" not in after.text
     assert "alerts@example.com" in after.text
 
     # Test email button sends to reminder_email
@@ -48,13 +49,14 @@ def test_settings_stores_password_only_in_keyring_never_db(client, fake_db, fake
 
     def _fake_test(to_email, smtp_config=None, reminder_days_str="30, 7"):
         captured["to"] = to_email
+        captured["from_user"] = smtp_config["smtp_user"]
         captured["pw"] = smtp_config["smtp_app_password"]
 
     monkeypatch.setattr("app.routes.settings.send_test_email", _fake_test)
     csrf = extract_csrf(after.text)
     t = client.post("/settings/test-email", data={"csrf_token": csrf}, follow_redirects=False)
     assert t.status_code == 303
-    assert captured == {"to": "alerts@example.com", "pw": secret_pw}
+    assert captured == {"to": "alerts@example.com", "from_user": "alerts@example.com", "pw": secret_pw}
 
 
 def test_settings_blocks_ssrf_smtp_hosts(client, sent_emails):

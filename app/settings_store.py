@@ -39,11 +39,15 @@ def get_effective_settings(db=None, user: dict | None = None) -> dict:
     smtp_port = int(doc.get("smtp_port") or env.smtp_port or 587)
     smtp_from_name = (doc.get("smtp_from_name") or env.smtp_from_name or "Warranty Keeper").strip()
 
-    user_smtp_user = (doc.get("smtp_user") or "").strip()
+    reminder_email = (doc.get("reminder_email") or (user.get("email") if user else "") or "").strip().lower()
+    email_enabled = bool(doc["email_enabled"]) if "email_enabled" in doc else True
+    desktop_enabled = bool(doc["desktop_enabled"]) if "desktop_enabled" in doc else True
+
+    user_smtp_user = (doc.get("smtp_user") or "").strip().lower()
     keyring_pw = get_smtp_app_password(str(user_id)) if user_id else ""
 
-    if user_smtp_user and keyring_pw:
-        smtp_user = user_smtp_user
+    if keyring_pw and (reminder_email or user_smtp_user):
+        smtp_user = reminder_email or user_smtp_user
         smtp_app_password = keyring_pw
         smtp_source = "keyring"
     elif keyring_pw and env.smtp_user:
@@ -51,17 +55,13 @@ def get_effective_settings(db=None, user: dict | None = None) -> dict:
         smtp_app_password = keyring_pw
         smtp_source = "keyring"
     elif _is_smtp_configured(env.smtp_user, env.smtp_app_password):
-        smtp_user = user_smtp_user or env.smtp_user
+        smtp_user = env.smtp_user
         smtp_app_password = env.smtp_app_password
         smtp_source = "env"
     else:
-        smtp_user = user_smtp_user or env.smtp_user
+        smtp_user = reminder_email or user_smtp_user or env.smtp_user
         smtp_app_password = ""
         smtp_source = "none"
-
-    reminder_email = (doc.get("reminder_email") or (user.get("email") if user else "") or "").strip().lower()
-    email_enabled = bool(doc["email_enabled"]) if "email_enabled" in doc else True
-    desktop_enabled = bool(doc["desktop_enabled"]) if "desktop_enabled" in doc else True
 
     if doc.get("reminder_days_list"):
         reminder_days = parse_reminder_days(doc.get("reminder_days_list"))

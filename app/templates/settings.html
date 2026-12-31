@@ -51,14 +51,14 @@
 
       <div class="form-grid-2">
         <div class="form-group">
-          <label for="reminder_email">Email that receives reminders</label>
+          <label for="reminder_email">Email for reminders</label>
           <input id="reminder_email" name="reminder_email" type="email" value="{{ cfg.reminder_email }}" placeholder="you@example.com" autocomplete="email">
-          <span class="hint">Required if you signed up with a mobile number and want email reminders.</span>
+          <span class="hint">Defaults to your login email. Required if you signed up with a mobile number. Used automatically for SMTP sending and receiving.</span>
         </div>
         <div class="form-group">
-          <label for="reminder_days_list">Remind before expiry (days)</label>
-          <input id="reminder_days_list" name="reminder_days_list" type="text" value="{{ cfg.reminder_days_str }}" placeholder="30, 7" required>
-          <span class="hint">Comma-separated days before expiry (default: <code>30, 7</code>).</span>
+          <label for="smtp_app_password">App password (stored in OS keyring)</label>
+          <input id="smtp_app_password" name="smtp_app_password" type="password" placeholder="{% if cfg.has_saved_password %}Saved in keyring (leave blank to keep){% else %}16-character app password{% endif %}" autocomplete="new-password">
+          <span class="hint">Never stored in the database, source code, or logs.</span>
         </div>
       </div>
 
@@ -79,17 +79,17 @@
 
       <div class="form-grid-2" style="margin-top: 0.75rem;">
         <div class="form-group">
-          <label for="smtp_user">Sender email (SMTP user)</label>
-          <input id="smtp_user" name="smtp_user" type="email" value="{{ cfg.smtp_user }}" placeholder="your-gmail@gmail.com" autocomplete="username">
+          <label for="reminder_days_list">Remind before expiry (days)</label>
+          <input id="reminder_days_list" name="reminder_days_list" type="text" value="{{ cfg.reminder_days_str }}" placeholder="30, 7" required>
+          <span class="hint">Comma-separated days before expiry (default: <code>30, 7</code>).</span>
         </div>
         <div class="form-group">
-          <label for="smtp_app_password">App password (stored in OS keyring)</label>
-          <input id="smtp_app_password" name="smtp_app_password" type="password" placeholder="{% if cfg.has_saved_password %}Saved in keyring (leave blank to keep){% else %}16-character app password{% endif %}" autocomplete="new-password">
-          <span class="hint">Never stored in the database, source code, or logs.</span>
+          <label for="tz">Timezone</label>
+          <input id="tz" name="tz" type="text" value="{{ cfg.tz }}" placeholder="Asia/Kolkata" required>
         </div>
       </div>
 
-      <div class="form-grid-3" style="margin-top: 0.75rem;">
+      <div class="form-grid-2" style="margin-top: 0.75rem;">
         <div class="form-group">
           <label for="reminder_run_hour">Daily check hour (0–23)</label>
           <input id="reminder_run_hour" name="reminder_run_hour" type="number" min="0" max="23" value="{{ cfg.reminder_run_hour }}" required>
@@ -97,10 +97,6 @@
         <div class="form-group">
           <label for="reminder_run_minute">Daily check minute (0–59)</label>
           <input id="reminder_run_minute" name="reminder_run_minute" type="number" min="0" max="59" value="{{ cfg.reminder_run_minute }}" required>
-        </div>
-        <div class="form-group">
-          <label for="tz">Timezone</label>
-          <input id="tz" name="tz" type="text" value="{{ cfg.tz }}" placeholder="Asia/Kolkata" required>
         </div>
       </div>
 

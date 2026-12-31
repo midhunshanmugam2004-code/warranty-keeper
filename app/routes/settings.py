@@ -76,7 +76,6 @@ def save_settings_submit(
     reminder_email: str = Form(""),
     smtp_host: str = Form("smtp.gmail.com"),
     smtp_port: str = Form("587"),
-    smtp_user: str = Form(""),
     smtp_app_password: str = Form(""),
     smtp_from_name: str = Form("Warranty Keeper"),
     reminder_days_list: str = Form("30, 7"),
@@ -138,17 +137,10 @@ def save_settings_submit(
             status_code=400,
         )
 
-    clean_smtp_user = smtp_user.strip()
-    if clean_smtp_user:
-        try:
-            clean_smtp_user = validate_email(clean_smtp_user, check_deliverability=False).normalized.lower()
-        except EmailNotValidError:
-            return render(
-                request,
-                "settings.html",
-                _settings_context(user, db, error="Enter a valid sender email address or leave it blank."),
-                status_code=400,
-            )
+    # Use the user's reminder/login email automatically — never ask for a separate sender email
+    if not clean_reminder_email:
+        clean_reminder_email = (user.get("email") or "").strip().lower()
+    clean_smtp_user = clean_reminder_email
 
     clean_from_name = smtp_from_name.replace("\r", " ").replace("\n", " ").strip()[:80] or "Warranty Keeper"
 
